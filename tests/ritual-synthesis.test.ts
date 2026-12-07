@@ -1,8 +1,10 @@
 // @vitest-environment node
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { planRitual } from '../shared/core/engine/ritualPlanner';
 import type { StoredRitual } from '../server/src/services/ritualStore';
 import { buildRitualSynthesisMessages, parseRitualSynthesis } from '../server/src/services/ritualSynthesis';
+import { generateVerifiedRitualReport } from '../server/src/services/ritualCorrection';
+import type { ChatMessage } from '../server/src/services/llmProvider';
 
 function completedRun(): StoredRitual {
   const plan = planRitual({ question: '我和他会复合吗', maxStages: 2 });
@@ -148,4 +150,59 @@ describe('ORACLE TEMPLE cross-school synthesis', () => {
     expect(() => parseRitualSynthesis(JSON.stringify(r), run)).toThrow('RITUAL_AI_INVALID_REPORT');
   });
 
+});
+
+
+describe('bounded synthesis self-correction', () => {
+  it('returns the first valid report without extra model requests', async () => {
+    const run = completedRun();
+    const generate = vi.fn(async (_messages: ChatMessage[]) => JSON.stringify(validReport(run)));
+    const report = await generateVerifiedRitualReport(run, generate);
+    expect(generate).toHaveBeenCalledTimes(1);
+    expect(report.generation).toEqual({ attempts: 1, corrections: 0 });
+  });
+
+  it('locates evidence failure and corrects against the identical original chart, without replaying invalid output', async () => {
+    const run = completedRun();
+    const broken = validReport(run);
+    // Copy the reference to avoid mutating the fixture's shared refs in other sections.
+    broken.schoolFindings[0].references = [{ ...broken.schoolFindings[0].references[0], value: 'UNTRUSTED_FAKE_VALUE' }];
+    const before = JSON.stringify(run);
+    const generate = vi.fn(async (_messages: ChatMessage[]) => JSON.stringify(validReport(run)))
+      .mockResolvedValueOnce(JSON.stringify(broken));
+    const report = await generateVerifiedRitualReport(run, generate);
+    expect(report.generation).toEqual({ attempts: 2, corrections: 1 });
+    expect(generate.mock.calls[1][0][0].content).toContain('schoolFindings.tarot.references');
+    expect(generate.mock.calls[1][0][0].content).toContain('REFERENCE_VALUE_MISMATCH');
+    expect(generate.mock.calls[1][0][1]).toEqual(generate.mock.calls[0][0][1]);
+    expect(JSON.stringify(generate.mock.calls[1][0])).not.toContain('UNTRUSTED_FAKE_VALUE');
+    expect(JSON.stringify(run)).toBe(before);
+  });
+
+  it('can use both corrections but never more than three total generations', async () => {
+    const run = completedRun();
+    const generate = vi.fn(async (_messages: ChatMessage[]) => JSON.stringify(validReport(run)))
+      .mockResolvedValueOnce('invalid json').mockResolvedValueOnce('{}');
+    expect((await generateVerifiedRitualReport(run, generate)).generation).toEqual({ attempts: 3, corrections: 2 });
+    expect(generate).toHaveBeenCalledTimes(3);
+    expect(generate.mock.calls[2][0][0].content).toContain('INVALID_JSON');
+    expect(generate.mock.calls[2][0][0].content).toContain('TEXT_TOO_SHORT');
+  });
+
+  it('fails closed if all three reports fail verification', async () => {
+    const generate = vi.fn(async (_messages: ChatMessage[]) => '{}');
+    await expect(generateVerifiedRitualReport(completedRun(), generate)).rejects.toThrow('RITUAL_AI_INVALID_REPORT');
+    expect(generate).toHaveBeenCalledTimes(3);
+  });
+
+  it('does not retry transport failures or call AI with incomplete charts', async () => {
+    const generate = vi.fn(async (_messages: ChatMessage[]) => { throw new Error('AI_HTTP_503'); });
+    await expect(generateVerifiedRitualReport(completedRun(), generate)).rejects.toThrow('AI_HTTP_503');
+    expect(generate).toHaveBeenCalledTimes(1);
+    generate.mockClear();
+    const run = completedRun();
+    run.status = 'pending';
+    await expect(generateVerifiedRitualReport(run, generate)).rejects.toThrow('RITUAL_STAGES_NOT_COMPLETE');
+    expect(generate).not.toHaveBeenCalled();
+  });
 });

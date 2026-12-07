@@ -1,5 +1,12 @@
 import type { ChartArtId } from '../../../shared/core/engine/chart.js';
 
+export class RitualValidationError extends Error {
+  constructor(public readonly section: string, public readonly code: string) {
+    super('RITUAL_AI_INVALID_REPORT');
+    this.name = 'RitualValidationError';
+  }
+}
+
 export interface RitualEvidenceRef {
   artId: ChartArtId;
   field: string;
@@ -28,23 +35,25 @@ export function scalarAt(value: unknown, field: string): string | null {
 }
 
 /** Validate exact value and school; no inference about the meaning of a cited fact. */
-export function verifyEvidence(value: unknown, sources: readonly EvidenceSource[], minSchools = 1): RitualEvidenceRef[] {
-  const invalid = () => new Error('RITUAL_AI_INVALID_REPORT');
-  if (!Array.isArray(value) || value.length < 1 || value.length > 12) throw invalid();
+export function verifyEvidence(value: unknown, sources: readonly EvidenceSource[], minSchools = 1, section = 'references'): RitualEvidenceRef[] {
+  const invalid = (code: string) => new RitualValidationError(section, code);
+  if (!Array.isArray(value) || value.length < 1 || value.length > 12) throw invalid('REFERENCE_COUNT');
   const seen = new Set<string>();
   const schools = new Set<string>();
   const verified: RitualEvidenceRef[] = [];
   for (const ref of value) {
     if (!ref || typeof ref !== 'object' || Array.isArray(ref)
       || typeof ref.artId !== 'string' || typeof ref.field !== 'string'
-      || typeof ref.value !== 'string' || !ref.value.trim() || ref.value.length > 500) throw invalid();
+      || typeof ref.value !== 'string' || !ref.value.trim() || ref.value.length > 500) throw invalid('REFERENCE_FORMAT');
     const source = sources.find(s => s.artId === ref.artId);
     const key = ref.artId + ':' + ref.field;
-    if (!source || seen.has(key) || scalarAt(source.resultRaw, ref.field) !== ref.value) throw invalid();
+    if (!source) throw invalid('REFERENCE_WRONG_SCHOOL');
+    if (seen.has(key)) throw invalid('REFERENCE_DUPLICATE');
+    if (scalarAt(source.resultRaw, ref.field) !== ref.value) throw invalid('REFERENCE_VALUE_MISMATCH');
     seen.add(key);
     schools.add(source.artId);
     verified.push({ artId: source.artId, field: ref.field, value: ref.value });
   }
-  if (schools.size < minSchools) throw invalid();
+  if (schools.size < minSchools) throw invalid('REFERENCE_SCHOOL_COVERAGE');
   return verified;
 }

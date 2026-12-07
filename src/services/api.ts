@@ -399,6 +399,7 @@ export interface OracleReport {
   advice: { action: string; rationale: string }[];
   conclusion: string;
   disclaimer: string;
+  generation?: { attempts: number; corrections: number };
   verification?: { version: 1; scope: 'citations_only'; overview: OracleEvidenceRef[]; schools: { artId: string; refs: OracleEvidenceRef[] }[]; agreements: OracleEvidenceRef[][]; disagreements: OracleEvidenceRef[][]; advice: OracleEvidenceRef[][]; conclusion: OracleEvidenceRef[] };
 }
 export interface OracleRunRequest {

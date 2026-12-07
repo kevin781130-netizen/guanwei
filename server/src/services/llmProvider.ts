@@ -111,18 +111,24 @@ async function withRetry<T>(fn: () => Promise<T>, label: string): Promise<T> {
 }
 
 // 非流式调用：返回完整文本
-export async function chatOnce(messages: ChatMessage[]): Promise<string> {
+export async function chatOnce(messages: ChatMessage[], options: { retry?: boolean } = {}): Promise<string> {
   const cfg = activeProvider();
   if (!cfg) throw new Error('AI_UNCONFIGURED');
-  const res = await withRetry(async () => {
+  const request = async () => {
     const r0 = cfg.kind === 'google' ? await callGoogle(cfg, messages, false) : await callOpenAI(cfg, messages, false);
     if (!r0.ok) {
-      const body = await r0.text().catch(() => '');
-      console.error('[llm] HTTP ' + r0.status + ' 响应体:', body.slice(0, 500));
+      if (options.retry !== false) {
+        const body = await r0.text().catch(() => '');
+        console.error('[llm] HTTP ' + r0.status + ' 响应体:', body.slice(0, 500));
+      } else {
+        await r0.body?.cancel().catch(() => {});
+        console.error('[llm] HTTP ' + r0.status);
+      }
       throw new Error('AI_HTTP_' + r0.status);
     }
     return r0;
-  }, 'chatOnce');
+  };
+  const res = options.retry === false ? await request() : await withRetry(request, 'chatOnce');
   const data = await res.json();
   if (cfg.kind === 'google') {
     const text = data?.candidates?.[0]?.content?.parts?.map((p: any) => p.text).join('') ?? '';

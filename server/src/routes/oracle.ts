@@ -11,7 +11,7 @@ import {
 } from '../services/ritualStore.js';
 import { activeProvider, chatOnce } from '../services/llmProvider.js';
 import { buildAdaptiveMessages, parseAdaptiveDecision } from '../services/ritualReasoning.js';
-import { buildRitualSynthesisMessages, parseRitualSynthesis } from '../services/ritualSynthesis.js';
+import { generateVerifiedRitualReport } from '../services/ritualCorrection.js';
 
 const router = Router();
 
@@ -200,9 +200,7 @@ router.post('/runs/:id/interpret', async (req, res) => {
   try {
     const run = getRitual(auth.username, req.params.id);
     if (!run) throw new Error('RITUAL_NOT_FOUND');
-    const messages = buildRitualSynthesisMessages(run);
-    const raw = await chatOnce(messages);
-    const report = parseRitualSynthesis(raw, run);
+    const report = await generateVerifiedRitualReport(run, messages => chatOnce(messages, { retry: false }));
     if (!completeRitualInterpretation(auth.username, claim, report)) {
       throw new Error('RITUAL_AI_CLAIM_LOST');
     }

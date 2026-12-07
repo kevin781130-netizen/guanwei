@@ -11,6 +11,7 @@ export default function OracleReportView({ report }: { report: OracleReport }) {
   const verified = report.verification?.version === 1 && report.verification.scope === 'citations_only' ? report.verification : undefined;
   return <article className="oracle-report">
     <p className="oracle-muted">{verified ? '盘面引用已核对；不代表象意解释或预测已获证实。' : '历史报告：尚未经过新版盘面引用核对。'}</p>
+    {verified && report.generation && <p className="oracle-muted">报告校验：{report.generation.attempts} 次生成，{report.generation.corrections} 次自动修正。</p>}
     <h3>{report.title}</h3><p className="oracle-overview">{report.overview}</p><References refs={verified?.overview} />
     <h3>诸术各解</h3>
     {report.schoolFindings.map(school => <section className="oracle-school" key={school.artId}>
