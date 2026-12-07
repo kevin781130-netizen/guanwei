@@ -205,3 +205,52 @@ describe('开放 API 硬化（P0-2）', () => {
     req.destroy();
   });
 });
+
+
+describe('ORACLE TEMPLE planning API', () => {
+  it('returns a deterministic multi-school plan without executing chart or AI work', async () => {
+    const res = await post(BASE + '/api/oracle/plan', { question: '我和他会复合吗' });
+    expect(res.status).toBe(200);
+
+    const body = await res.json();
+    expect(body.ok).toBe(true);
+    expect(body.plan.domain).toBe('love');
+    expect(body.plan.stages.map((stage: any) => stage.artId)).toEqual(['tarot', 'liuren']);
+    expect(body.execution).toEqual({
+      mode: 'plan-only',
+      chartCalculation: false,
+      aiInterpretation: false,
+      persistence: false,
+    });
+  });
+
+  it('adds a natal-context school only when the caller supplies the planning hint', async () => {
+    const res = await post(BASE + '/api/oracle/plan', {
+      question: '我和他会复合吗',
+      hasBirthProfile: true,
+    });
+    expect(res.status).toBe(200);
+
+    const body = await res.json();
+    expect(body.plan.stages.map((stage: any) => stage.artId)).toEqual(['tarot', 'liuren', 'ziwei']);
+    expect(body.plan.stages[2].role).toBe('natal_context');
+  });
+
+  it('rejects missing, blank, and overlong questions', async () => {
+    expect((await post(BASE + '/api/oracle/plan', {})).status).toBe(400);
+    expect((await post(BASE + '/api/oracle/plan', { question: '   ' })).status).toBe(400);
+    expect((await post(BASE + '/api/oracle/plan', { question: '问'.repeat(301) })).status).toBe(400);
+  });
+
+  it('validates stage count and profile readiness hint', async () => {
+    expect((await post(BASE + '/api/oracle/plan', {
+      question: '我和他会复合吗',
+      maxStages: 4,
+    })).status).toBe(400);
+
+    expect((await post(BASE + '/api/oracle/plan', {
+      question: '我和他会复合吗',
+      hasBirthProfile: 'yes',
+    })).status).toBe(400);
+  });
+});
