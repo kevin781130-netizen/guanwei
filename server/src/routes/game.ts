@@ -17,6 +17,7 @@ router.get('/v1/manifest', (_req, res) => {
       history: 'GET /api/game/v1/oracle/runs',
       resume: 'POST /api/game/v1/oracle/runs/:id/resume',
       interpret: 'POST /api/game/v1/oracle/runs/:id/interpret',
+      dialogue: 'POST /api/game/v1/oracle/runs/:id/dialogue',
       recover: 'POST /api/game/v1/oracle/runs/:id/recover',
     },
     npcRoles: [

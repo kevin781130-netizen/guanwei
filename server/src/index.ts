@@ -120,6 +120,7 @@ app.use('/api/tarot', rateLimit('tarot', GENERIC_LIMIT));
 app.use('/api/hour', rateLimit('hour', GENERIC_LIMIT));
 app.use('/api/oracle/runs/:id/interpret', rateLimit('ai', AI_RATE_LIMIT));
 app.use('/api/game/v1/oracle/runs/:id/interpret', rateLimit('ai', AI_RATE_LIMIT));
+app.use('/api/game/v1/oracle/runs/:id/dialogue', rateLimit('ai', AI_RATE_LIMIT));
 app.use('/api/oracle/run', rateLimit('oracle-reasoning', AI_RATE_LIMIT));
 app.use('/api/game/v1/oracle/run', rateLimit('oracle-reasoning', AI_RATE_LIMIT));
 app.use('/api/oracle/runs/:id/resume', rateLimit('oracle-reasoning', AI_RATE_LIMIT));
@@ -140,7 +141,7 @@ app.get('/api', (_req, res) => {
   res.json({
     name: '观微后端',
     status: 'ok',
-    endpoints: ['/api/health', '/api/ai/providers', '/api/ai/interpret', '/api/ai/interpret/stream', '/api/users/*', '/api/divine', '/api/oracle/plan', '/api/oracle/run', '/api/oracle/runs', '/api/oracle/runs/:id', '/api/oracle/runs/:id/resume', '/api/oracle/runs/:id/recover', '/api/oracle/runs/:id/interpret', '/api/game/v1/manifest', '/api/game/v1/oracle/*'],
+    endpoints: ['/api/health', '/api/ai/providers', '/api/ai/interpret', '/api/ai/interpret/stream', '/api/users/*', '/api/divine', '/api/oracle/plan', '/api/oracle/run', '/api/oracle/runs', '/api/oracle/runs/:id', '/api/oracle/runs/:id/resume', '/api/oracle/runs/:id/recover', '/api/oracle/runs/:id/interpret', '/api/game/v1/manifest', '/api/game/v1/oracle/*', '/api/game/v1/oracle/runs/:id/dialogue'],
     time: Date.now(),
   });
 });

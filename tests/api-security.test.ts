@@ -567,4 +567,21 @@ describe('Game Integration Gateway v1', () => {
     expect((await post(root + '/oracle/run', payload, headers(ownerToken))).status).toBe(200);
     expect((await post(root + '/oracle/run', { ...payload, question: '不同問題' }, headers(ownerToken))).status).toBe(409);
   });
+
+  it('protects NPC dialogue by player token and validates the school before provider dispatch', async () => {
+    const path = root + '/oracle/runs/' + ritualId + '/dialogue';
+    const payload = { npcRole: 'school-interpreter', playerMessage: '請解釋這次的結果。' };
+    expect((await post(path, payload)).status).toBe(401);
+    const invalid = await post(path, payload, headers(ownerToken));
+    expect(invalid.status).toBe(400);
+    expect((await invalid.json()).error).toBe('NPC_DIALOGUE_INVALID');
+    // The isolated test server has no provider keys; no secret or mock provider is assumed.
+    const saved = await fetch(root + '/oracle/runs/' + ritualId, { headers: headers(ownerToken) });
+    const savedRun = await saved.json();
+    const unavailable = await post(path, {
+      ...payload, artId: savedRun.ritual.stages[0].stage.artId,
+    }, headers(ownerToken));
+    expect(unavailable.status).toBe(503);
+    expect((await unavailable.json()).error).toBe('AI_UNCONFIGURED');
+  });
 });

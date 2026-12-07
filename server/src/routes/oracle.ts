@@ -13,6 +13,7 @@ import { activeProvider } from '../services/llmProvider.js';
 import { createRitualBudget } from '../services/ritualBudget.js';
 import { buildAdaptiveMessages, parseAdaptiveDecision } from '../services/ritualReasoning.js';
 import { generateVerifiedRitualReport } from '../services/ritualCorrection.js';
+import { buildNpcDialogueMessages, parseNpcDialogue, type NpcDialogueRequest, type NpcDialogueRole } from '../services/npcDialogue.js';
 
 const router = Router();
 
@@ -232,6 +233,62 @@ router.post('/runs/:id/interpret', async (req, res) => {
       error: 'RITUAL_AI_FAILED',
       failureCode,
       message: '多流派统合解读未完成；可使用 retry:true 显式重试，已完成的术数结果不会重抽。',
+    });
+  }
+});
+
+
+/**
+ * POST /runs/:id/dialogue
+ * Game NPC conversation over a completed, owner-scoped ritual snapshot.
+ * The response is ephemeral: it never redraws charts or writes dialogue to the ritual store.
+ */
+router.post('/runs/:id/dialogue', async (req, res) => {
+  const auth = requireAuth(req, res);
+  if (!auth) return;
+  const body = req.body;
+  if (!body || typeof body !== 'object' || Array.isArray(body)
+    || !['ritual-guide', 'school-interpreter', 'synthesis-oracle'].includes(body.npcRole)
+    || typeof body.playerMessage !== 'string' || !body.playerMessage.trim() || body.playerMessage.length > 300
+    || (body.artId !== undefined && typeof body.artId !== 'string')) {
+    return res.status(400).json({ error: 'BAD_NPC_DIALOGUE_REQUEST', message: '请提供有效的 NPC 角色、玩家消息与可选流派编号。' });
+  }
+  const request: NpcDialogueRequest = {
+    npcRole: body.npcRole as NpcDialogueRole,
+    playerMessage: body.playerMessage,
+    ...(typeof body.artId === 'string' ? { artId: body.artId as NpcDialogueRequest['artId'] } : {}),
+  };
+  const current = getRitual(auth.username, req.params.id);
+  if (!current) return res.status(404).json({ error: 'RITUAL_NOT_FOUND' });
+  if (current.status !== 'completed') {
+    return res.status(409).json({ error: 'RITUAL_STAGES_NOT_COMPLETE', message: '所有占卜阶段完成后，NPC 才能开始解读。' });
+  }
+  if (request.npcRole === 'synthesis-oracle' && current.aiInterpretation.status !== 'completed') {
+    return res.status(409).json({ error: 'RITUAL_SYNTHESIS_NOT_READY', message: '请先完成多流派统合解读。' });
+  }
+  try {
+    const messages = buildNpcDialogueMessages(current, request);
+    if (!activeProvider()) {
+      return res.status(503).json({ error: 'AI_UNCONFIGURED', message: '尚未配置 AI 服务；已保存的占卜结果不会改变。' });
+    }
+    const generate = createRitualBudget('reasoning');
+    const raw = await generate(messages);
+    const dialogue = parseNpcDialogue(raw, current, request);
+    res.set('Cache-Control', 'no-store');
+    return res.json({ ok: true, dialogue });
+  } catch (error) {
+    const code = error instanceof Error ? error.message : '';
+    const status = code === 'NPC_DIALOGUE_INVALID' ? 400
+      : code === 'RITUAL_SYNTHESIS_NOT_READY' || code === 'RITUAL_STAGES_NOT_COMPLETE' ? 409
+      : code === 'AI_TIMEOUT' ? 504
+      : code === 'AI_CAPACITY_EXHAUSTED' || code === 'AI_UNCONFIGURED' ? 503
+      : code === 'AI_BUDGET_EXHAUSTED' ? 429 : 502;
+    console.error('[oracle] NPC dialogue generation failed');
+    return res.status(status).json({
+      error: code === 'NPC_DIALOGUE_INVALID' ? 'NPC_DIALOGUE_INVALID' : 'NPC_DIALOGUE_FAILED',
+      message: status === 400 ? 'NPC 角色、流派或消息内容不符合接口契约。'
+        : status === 409 ? '当前仪式资料尚未满足 NPC 对话条件。'
+        : 'NPC 暂时无法回应；原始占卜结果与统合报告均已保留。',
     });
   }
 });

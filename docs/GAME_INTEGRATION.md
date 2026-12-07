@@ -6,6 +6,7 @@ The game gateway is a versioned HTTP facade over the existing ORACLE TEMPLE rout
 
 - Manifest: `GET /api/game/v1/manifest`
 - Oracle routes: the same handlers and contracts as `/api/oracle/*`, mounted under `/api/game/v1/oracle/*`.
+- NPC dialogue: `POST /api/game/v1/oracle/runs/:id/dialogue`, generated from the authenticated player's saved ritual.
 - Persistence: existing SQLite ritual records.
 - Authentication: the player's existing Guanwei session token in `X-Guanwei-Token`.
 - Provider credentials: server-side only. Never put Gemini/Qwen/DeepSeek/OpenAI keys in a game build, browser bundle, or NPC configuration.
@@ -51,6 +52,27 @@ await fetch('/api/game/v1/oracle/runs/' + ritual.id + '/interpret', {
   body: JSON.stringify({}),
 });
 ```
+
+
+## NPC dialogue
+
+Use `POST /api/game/v1/oracle/runs/:id/dialogue` with the player's session token:
+
+```json
+{
+  "npcRole": "school-interpreter",
+  "artId": "tarot",
+  "playerMessage": "請解釋這張牌對我的問題代表什麼？"
+}
+```
+
+Supported role IDs:
+
+- `ritual-guide`: guides the player through the saved ritual and explains each school's role.
+- `school-interpreter`: interprets exactly one completed school; `artId` is required.
+- `synthesis-oracle`: discusses the saved cross-school report; synthesis must already be completed.
+
+The endpoint returns a short voice-ready line, emotion, delivery direction, 1–3 suggested follow-up prompts, and exact evidence references. The server validates every citation against the saved chart snapshot. Dialogue is generated on demand and is not persisted; it never redraws a chart or reruns synthesis. Each call is bounded by the reasoning budget and AI rate limit. NPC dialogue requires a configured server-side AI provider.
 
 ## NPC binding
 
