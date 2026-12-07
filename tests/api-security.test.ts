@@ -410,7 +410,7 @@ describe('ORACLE TEMPLE execution API', () => {
     expect(ritual.stages[0].stage.artId).toBe('tarot');
     expect(ritual.stages[0].resultRaw.cards).toHaveLength(3);
     expect(ritual.stages[0].inputs).toBeUndefined();
-    expect(ritual.aiInterpretation).toBe(false);
+    expect(ritual.aiInterpretation).toEqual({ status: 'pending', report: null, failureCode: null });
     expect(ritual.canResume).toBe(false);
   });
 
@@ -463,4 +463,11 @@ describe('ORACLE TEMPLE execution API', () => {
     expect(ritual.stages[0].resultRaw).toBeNull();
     expect(JSON.stringify(ritual)).not.toContain('internal-claim');
   });
+
+  it('requires owner authentication before requesting multi-school interpretation', async () => {
+    const path = url + '/runs/' + ritualId + '/interpret';
+    expect((await post(path, {})).status).toBe(401);
+    expect((await post(path, {}, headers(outsiderToken))).status).toBe(404);
+  });
+
 });

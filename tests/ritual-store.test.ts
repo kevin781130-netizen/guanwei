@@ -119,4 +119,32 @@ describe('ORACLE TEMPLE persistent ritual store', () => {
     expect(store.executeStoredRitual('alice', run.id, calculate)?.status).toBe('running');
     expect(calculate).toHaveBeenCalledTimes(1);
   });
+
+  it('claims and persists one AI interpretation only after every school is completed', () => {
+    const run = store.createRitual(args('ai-report'));
+    expect(() => store.claimRitualInterpretation('alice', run.id)).toThrow('RITUAL_STAGES_NOT_COMPLETE');
+    store.executeStoredRitual('alice', run.id, (art: string) => ({ art }));
+    const claim = store.claimRitualInterpretation('alice', run.id)!;
+    expect(claim).toBeTruthy();
+    expect(store.claimRitualInterpretation('alice', run.id)).toBeNull();
+    expect(store.completeRitualInterpretation('bob', claim, { title: 'forged' })).toBe(false);
+    const report = { title: '跨流派报告', schoolFindings: [{ artId: 'tarot' }, { artId: 'liuren' }] };
+    expect(store.completeRitualInterpretation('alice', claim, report)).toBe(true);
+    expect(store.completeRitualInterpretation('alice', claim, { title: 'overwrite' })).toBe(false);
+    expect(store.getRitual('alice', run.id)?.aiInterpretation).toEqual({
+      status: 'completed', report, failureCode: null,
+    });
+  });
+
+  it('requires explicit retry after a failed AI interpretation', () => {
+    const run = store.createRitual(args('ai-retry'));
+    store.executeStoredRitual('alice', run.id, (art: string) => ({ art }));
+    const claim = store.claimRitualInterpretation('alice', run.id)!;
+    expect(store.failRitualInterpretation('alice', claim, 'AI_FAILED')).toBe(true);
+    expect(store.claimRitualInterpretation('alice', run.id)).toBeNull();
+    const retry = store.claimRitualInterpretation('alice', run.id, true)!;
+    expect(retry.token).not.toBe(claim.token);
+    expect(store.failRitualInterpretation('alice', retry, 'AI_INVALID_REPORT')).toBe(true);
+  });
+
 });

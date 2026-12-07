@@ -6,6 +6,12 @@ import { prepareStages, calculateStageSnapshot, type PreparedRitualInputs, type 
 
 export type StageStatus = 'pending' | 'running' | 'completed' | 'failed';
 export type RitualStatus = StageStatus | 'no_stages';
+export type RitualAIStatus = 'pending' | 'running' | 'completed' | 'failed';
+export interface StoredAIInterpretation {
+  status: RitualAIStatus;
+  report: unknown | null;
+  failureCode: string | null;
+}
 export interface StoredStage {
   stage: RitualStage;
   inputs: Record<string, unknown>;
@@ -20,6 +26,7 @@ export interface StoredRitual {
   plan: RitualPlan;
   status: RitualStatus;
   stages: StoredStage[];
+  aiInterpretation: StoredAIInterpretation;
 }
 export interface CreateRitualArgs {
   username: string; // 必须来自已鉴权服务端上下文
@@ -29,7 +36,10 @@ export interface CreateRitualArgs {
   inputs: PreparedRitualInputs;
   ritualAt: Date;
 }
-interface RunRow { id: string; profile_id: string; ritual_at: string; plan_json: string }
+interface RunRow {
+  id: string; profile_id: string; ritual_at: string; plan_json: string;
+  ai_status: RitualAIStatus; ai_report_json: string | null; ai_failure_code: string | null;
+}
 interface StageRow {
   stage_json: string; inputs_json: string; status: StageStatus;
   result_json: string | null; failure_code: string | null;
@@ -43,7 +53,7 @@ export interface StageClaim {
 
 function readOwned(username: string, id: string): StoredRitual | null {
   const d = getDb();
-  const run = d.prepare('SELECT id, profile_id, ritual_at, plan_json FROM ritual_runs WHERE id = ? AND username = ?').get(id, username) as unknown as RunRow | undefined;
+  const run = d.prepare('SELECT id, profile_id, ritual_at, plan_json, ai_status, ai_report_json, ai_failure_code FROM ritual_runs WHERE id = ? AND username = ?').get(id, username) as unknown as RunRow | undefined;
   if (!run) return null;
   const rows = d.prepare('SELECT stage_json, inputs_json, status, result_json, failure_code FROM ritual_stages WHERE ritual_id = ? ORDER BY priority').all(id) as unknown as StageRow[];
   const stages: StoredStage[] = rows.map(row => ({
@@ -54,7 +64,15 @@ function readOwned(username: string, id: string): StoredRitual | null {
     : stages.some(s => s.status === 'failed') ? 'failed'
     : stages.some(s => s.status === 'running') ? 'running'
     : stages.some(s => s.status === 'pending') ? 'pending' : 'completed';
-  return { id: run.id, profileId: run.profile_id, ritualAt: run.ritual_at, plan: JSON.parse(run.plan_json), status, stages };
+  return {
+    id: run.id, profileId: run.profile_id, ritualAt: run.ritual_at,
+    plan: JSON.parse(run.plan_json), status, stages,
+    aiInterpretation: {
+      status: run.ai_status || 'pending',
+      report: run.ai_report_json === null ? null : JSON.parse(run.ai_report_json),
+      failureCode: run.ai_failure_code || null,
+    },
+  };
 }
 
 // 两次查询置于同一事务，避免读到不同时间点的仪式与阶段。
@@ -158,4 +176,72 @@ export function executeStoredRitual(username: string, id: string, calculate?: Ri
     // 不捕获写库/序列化异常并重抽；running 保留为不确定状态。
     if (!completeStage(username, claim, raw)) throw new Error('RITUAL_CLAIM_LOST');
   }
+}
+
+
+export interface RitualInterpretationClaim {
+  ritualId: string;
+  token: string;
+}
+
+/**
+ * 原子认领一次多流派 AI 统合。
+ * 仅所有术数阶段均已完成时可认领；running 不自动过期，避免并发重复消耗模型额度。
+ * failed 只有显式 retryFailed=true 才能再次认领。
+ */
+export function claimRitualInterpretation(
+  username: string,
+  id: string,
+  retryFailed = false,
+): RitualInterpretationClaim | null {
+  return withTx(() => {
+    const run = readOwned(username, id);
+    if (!run) return null;
+    if (run.status !== 'completed') throw new Error('RITUAL_STAGES_NOT_COMPLETE');
+
+    const status = run.aiInterpretation.status;
+    if (status === 'completed' || status === 'running') return null;
+    if (status === 'failed' && !retryFailed) return null;
+    if (status !== 'pending' && status !== 'failed') return null;
+
+    const token = randomUUID();
+    const changed = getDb().prepare(
+      "UPDATE ritual_runs SET ai_status = 'running', ai_claim_token = ?, ai_failure_code = NULL, ai_updated_at = ? " +
+      "WHERE id = ? AND username = ? AND ai_status = ?"
+    ).run(token, Date.now(), id, username, status);
+    if (Number(changed.changes) !== 1) return null;
+    return { ritualId: id, token };
+  });
+}
+
+/** 只有当前认领者可提交 AI 报告；报告一经完成即不可覆盖。 */
+export function completeRitualInterpretation(
+  username: string,
+  claim: RitualInterpretationClaim,
+  report: unknown,
+): boolean {
+  const json = JSON.stringify(report);
+  if (typeof json !== 'string' || json === 'null') throw new Error('RITUAL_AI_UNSERIALIZABLE_REPORT');
+  return withTx(() => {
+    const changed = getDb().prepare(
+      "UPDATE ritual_runs SET ai_status = 'completed', ai_claim_token = NULL, ai_report_json = ?, ai_failure_code = NULL, ai_updated_at = ? " +
+      "WHERE id = ? AND username = ? AND ai_status = 'running' AND ai_claim_token = ?"
+    ).run(json, Date.now(), claim.ritualId, username, claim.token);
+    return Number(changed.changes) === 1;
+  });
+}
+
+/** 失败只保存稳定错误码，不保存供应商响应、提示词或个人资料。 */
+export function failRitualInterpretation(
+  username: string,
+  claim: RitualInterpretationClaim,
+  failureCode: 'AI_FAILED' | 'AI_INVALID_REPORT',
+): boolean {
+  return withTx(() => {
+    const changed = getDb().prepare(
+      "UPDATE ritual_runs SET ai_status = 'failed', ai_claim_token = NULL, ai_failure_code = ?, ai_updated_at = ? " +
+      "WHERE id = ? AND username = ? AND ai_status = 'running' AND ai_claim_token = ?"
+    ).run(failureCode, Date.now(), claim.ritualId, username, claim.token);
+    return Number(changed.changes) === 1;
+  });
 }

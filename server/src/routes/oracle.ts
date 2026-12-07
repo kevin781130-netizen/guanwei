@@ -2,7 +2,13 @@ import { Router, type Request, type Response } from 'express';
 import { planRitual } from '../../../shared/core/engine/ritualPlanner.js';
 import { resolveTokenUser, type TokenUser } from '../services/auth.js';
 import { inspectBirthProfile, availableRitualArts, prepareRitualInputs } from '../services/ritualInputs.js';
-import { createRitual, executeStoredRitual, getRitual, getRitualByRequest, type StoredRitual } from '../services/ritualStore.js';
+import {
+  createRitual, executeStoredRitual, getRitual, getRitualByRequest,
+  claimRitualInterpretation, completeRitualInterpretation, failRitualInterpretation,
+  type StoredRitual,
+} from '../services/ritualStore.js';
+import { activeProvider, chatOnce } from '../services/llmProvider.js';
+import { buildRitualSynthesisMessages, parseRitualSynthesis } from '../services/ritualSynthesis.js';
 
 const router = Router();
 
@@ -63,7 +69,11 @@ function publicRitual(run: StoredRitual) {
     stages: run.stages.map(({ stage, status, resultRaw, failureCode }) => ({ stage, status, resultRaw, failureCode })),
     canResume: run.status === 'pending',
     blocked: run.status === 'running',
-    aiInterpretation: false,
+    aiInterpretation: {
+      status: run.aiInterpretation.status,
+      report: run.aiInterpretation.report,
+      failureCode: run.aiInterpretation.failureCode,
+    },
   };
 }
 
@@ -130,6 +140,69 @@ router.post('/run', (req, res) => {
     const run = createRitual({ username: auth.username, requestId, profileId: input.profileId, plan, inputs, ritualAt });
     return replyRun(res, executeStoredRitual(auth.username, run.id));
   } catch (error) { return failRequest(res, error); }
+});
+
+
+// POST /api/oracle/runs/:id/interpret：只对已完成的多流派结果进行一次统合解读。
+// retry=true 是显式重试；不会重新抽牌或重新计算任何术数。
+router.post('/runs/:id/interpret', async (req, res) => {
+  const auth = requireAuth(req, res);
+  if (!auth) return;
+
+  const retry = req.body?.retry;
+  if (retry !== undefined && typeof retry !== 'boolean') {
+    return res.status(400).json({ error: 'BAD_RETRY_FLAG', message: 'retry 必须是布林值。' });
+  }
+
+  const current = getRitual(auth.username, req.params.id);
+  if (!current) return res.status(404).json({ error: 'RITUAL_NOT_FOUND' });
+  if (current.aiInterpretation.status === 'completed') return replyRun(res, current);
+  if (current.status !== 'completed') {
+    return res.status(409).json({ error: 'RITUAL_STAGES_NOT_COMPLETE', message: '所有术数阶段完成后才能进行统合解读。' });
+  }
+  if (current.aiInterpretation.status === 'running') {
+    return res.status(202).json({ ok: true, ritual: publicRitual(current) });
+  }
+  if (current.aiInterpretation.status === 'failed' && retry !== true) {
+    return res.status(409).json({ error: 'RITUAL_AI_RETRY_REQUIRED', message: '上次统合解读失败；如需重试，请明确传入 retry:true。' });
+  }
+  if (!activeProvider()) {
+    return res.status(503).json({ error: 'AI_UNCONFIGURED', message: '尚未配置 AI 服务；术数结果已保存，不会重新起占。' });
+  }
+
+  const claim = claimRitualInterpretation(auth.username, req.params.id, retry === true);
+  if (!claim) {
+    const latest = getRitual(auth.username, req.params.id);
+    if (!latest) return res.status(404).json({ error: 'RITUAL_NOT_FOUND' });
+    return res.status(latest.aiInterpretation.status === 'running' ? 202 : 200)
+      .json({ ok: true, ritual: publicRitual(latest) });
+  }
+
+  try {
+    const run = getRitual(auth.username, req.params.id);
+    if (!run) throw new Error('RITUAL_NOT_FOUND');
+    const messages = buildRitualSynthesisMessages(run);
+    const raw = await chatOnce(messages);
+    const report = parseRitualSynthesis(raw, run.stages.map(item => item.stage));
+    if (!completeRitualInterpretation(auth.username, claim, report)) {
+      throw new Error('RITUAL_AI_CLAIM_LOST');
+    }
+    const saved = getRitual(auth.username, req.params.id);
+    return replyRun(res, saved);
+  } catch (error) {
+    const invalid = error instanceof Error && error.message === 'RITUAL_AI_INVALID_REPORT';
+    try {
+      failRitualInterpretation(auth.username, claim, invalid ? 'AI_INVALID_REPORT' : 'AI_FAILED');
+    } catch {
+      // 写库不确定时保留 running；不自动重新调用模型，避免重复消耗额度。
+    }
+    console.error('[oracle] ritual AI interpretation failed');
+    return res.status(502).json({
+      error: 'RITUAL_AI_FAILED',
+      failureCode: invalid ? 'AI_INVALID_REPORT' : 'AI_FAILED',
+      message: '多流派统合解读未完成；可使用 retry:true 显式重试，已完成的术数结果不会重抽。',
+    });
+  }
 });
 
 // GET /api/oracle/runs/:id：只读，不会触发占卜。
