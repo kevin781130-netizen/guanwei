@@ -44,7 +44,7 @@ beforeAll(async () => {
     // 显式指定两个数据文件（短路 dataDir 的「旧路径迁移」）：避免把项目内开发数据复制进临时目录
     env: {
       ...process.env, PORT: String(PORT), HOST: '127.0.0.1',
-      GUANWEI_DATA_DIR: path.join(TMP, 'nested', 'data'), GUANWEI_DB_FILE: SQLITE, GUANWEI_USERS_DB: USERS_DB,
+      GUANWEI_DATA_DIR: path.join(TMP, 'nested', 'data'), GUANWEI_DB_FILE: SQLITE, GUANWEI_USERS_DB: USERS_DB, GUANWEI_RATE_AUTH: '1000',
     },
     stdio: 'ignore',
   }));
@@ -370,5 +370,97 @@ describe('ORACLE TEMPLE planning API', () => {
     expect((await post(BASE + '/api/oracle/plan', {}, headers)).status).toBe(400);
     expect((await post(BASE + '/api/oracle/plan', { question: '   ' }, headers)).status).toBe(400);
     expect((await post(BASE + '/api/oracle/plan', { question: '问'.repeat(301) }, headers)).status).toBe(400);
+  });
+});
+
+
+describe('ORACLE TEMPLE execution API', () => {
+  const url = BASE + '/api/oracle';
+  let ownerToken: string, outsiderToken: string;
+  let ownerName: string;
+  const headers = (token: string) => ({ 'X-Guanwei-Token': token });
+  const payload = { question: '我和他会复合吗', maxStages: 1, requestId: 'execution-original' };
+  let ritualId: string;
+  let firstResult: unknown;
+
+  beforeAll(async () => {
+    ownerName = 'oracle_exec_' + Date.now().toString(36);
+    const owner = await post(BASE + '/api/users/register', { username: ownerName, password: 'oracle-secret-123' });
+    const outsider = await post(BASE + '/api/users/register', { username: ownerName + '_b', password: 'oracle-secret-123' });
+    expect(owner.status).toBe(200);
+    expect(outsider.status).toBe(200);
+    ownerToken = (await owner.json()).token;
+    outsiderToken = (await outsider.json()).token;
+  });
+
+  it('rejects unauthenticated execution and invalid request IDs', async () => {
+    expect((await post(url + '/run', payload)).status).toBe(401);
+    expect((await post(url + '/run', { ...payload, requestId: '' }, headers(ownerToken))).status).toBe(400);
+    expect((await post(url + '/run', { ...payload, requestId: 'bad id' }, headers(ownerToken))).status).toBe(400);
+  });
+
+  it('calculates and persists a real tarot reading using server inputs only', async () => {
+    const res = await post(url + '/run', { ...payload, inputs: { tarot: { spread: 'one' } }, username: 'spoof', hasBirthProfile: true }, headers(ownerToken));
+    expect(res.status).toBe(200);
+    const { ritual } = await res.json();
+    ritualId = ritual.id;
+    firstResult = ritual.stages[0].resultRaw;
+    expect(ritual.status).toBe('completed');
+    expect(ritual.stages).toHaveLength(1);
+    expect(ritual.stages[0].stage.artId).toBe('tarot');
+    expect(ritual.stages[0].resultRaw.cards).toHaveLength(3);
+    expect(ritual.stages[0].inputs).toBeUndefined();
+    expect(ritual.aiInterpretation).toBe(false);
+    expect(ritual.canResume).toBe(false);
+  });
+
+  it('returns the same reading on duplicate submission and rejects key conflicts', async () => {
+    const res = await post(url + '/run', payload, headers(ownerToken));
+    expect(res.status).toBe(200);
+    const { ritual } = await res.json();
+    expect(ritual.id).toBe(ritualId);
+    expect(ritual.stages[0].resultRaw).toEqual(firstResult);
+    expect((await post(url + '/run', { ...payload, question: '另一个问题' }, headers(ownerToken))).status).toBe(409);
+    expect((await post(url + '/run', { ...payload, maxStages: 2 }, headers(ownerToken))).status).toBe(409);
+  });
+
+  it('isolates read and resume by owner, and never redraws completed stages', async () => {
+    const path = url + '/runs/' + ritualId;
+    expect((await fetch(path)).status).toBe(401);
+    expect((await fetch(path, { headers: headers(outsiderToken) })).status).toBe(404);
+    expect((await post(path + '/resume', {}, headers(outsiderToken))).status).toBe(404);
+    const read = await fetch(path, { headers: headers(ownerToken) });
+    expect(read.status).toBe(200);
+    expect((await read.json()).ritual.stages[0].resultRaw).toEqual(firstResult);
+    const resume = await post(path + '/resume', {}, headers(ownerToken));
+    expect(resume.status).toBe(200);
+    expect((await resume.json()).ritual.stages[0].resultRaw).toEqual(firstResult);
+  });
+
+  it('deduplicates concurrent submissions with the same request ID', async () => {
+    const input = { ...payload, requestId: 'execution-concurrent' };
+    const responses = await Promise.all(Array.from({ length: 3 }, () => post(url + '/run', input, headers(ownerToken))));
+    expect(responses.map(r => r.status)).toEqual([200, 200, 200]);
+    const results = await Promise.all(responses.map(r => r.json()));
+    expect(new Set(results.map(r => r.ritual.id)).size).toBe(1);
+    expect(results.every(r => JSON.stringify(r.ritual.stages[0].resultRaw) === JSON.stringify(results[0].ritual.stages[0].resultRaw))).toBe(true);
+  });
+
+  it('returns a blocked state without redrawing a previously claimed stage', async () => {
+    // Simulate a crash after durable claim, before result commit.
+    withDb(db => {
+      const existing = db.prepare('SELECT id, plan_json, ritual_at FROM ritual_runs WHERE id = ?').get(ritualId) as any;
+      db.prepare('INSERT INTO ritual_runs (id, username, request_id, profile_id, plan_json, ritual_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+        .run('r_test_blocked', ownerName, 'execution-blocked', 'main', existing.plan_json, existing.ritual_at, Date.now());
+      db.prepare("INSERT INTO ritual_stages (ritual_id, priority, art_id, stage_json, inputs_json, status, claim_token, updated_at) SELECT ?, priority, art_id, stage_json, inputs_json, 'running', ?, ? FROM ritual_stages WHERE ritual_id = ?")
+        .run('r_test_blocked', 'internal-claim', Date.now(), ritualId);
+    });
+    const res = await post(url + '/run', { ...payload, requestId: 'execution-blocked' }, headers(ownerToken));
+    expect(res.status).toBe(200);
+    const { ritual } = await res.json();
+    expect(ritual.status).toBe('running');
+    expect(ritual.blocked).toBe(true);
+    expect(ritual.stages[0].resultRaw).toBeNull();
+    expect(JSON.stringify(ritual)).not.toContain('internal-claim');
   });
 });

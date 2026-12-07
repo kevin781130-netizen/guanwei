@@ -62,6 +62,14 @@ export function getRitual(username: string, id: string): StoredRitual | null {
   return withTx(() => readOwned(username, id));
 }
 
+/** 查找同一用户的幂等操作；重试不依赖当前出生档案仍存在。 */
+export function getRitualByRequest(username: string, requestId: string): StoredRitual | null {
+  return withTx(() => {
+    const row = getDb().prepare('SELECT id FROM ritual_runs WHERE username = ? AND request_id = ?').get(username, requestId) as { id: string } | undefined;
+    return row ? readOwned(username, row.id) : null;
+  });
+}
+
 export function createRitual(args: CreateRitualArgs): StoredRitual {
   if (!args.username || typeof args.requestId !== 'string' || !args.requestId.trim() || args.requestId.length > 100
     || typeof args.profileId !== 'string' || !args.profileId.trim() || args.profileId.length > 100) {

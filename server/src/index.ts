@@ -132,7 +132,7 @@ app.get('/api', (_req, res) => {
   res.json({
     name: '观微后端',
     status: 'ok',
-    endpoints: ['/api/health', '/api/ai/providers', '/api/ai/interpret', '/api/ai/interpret/stream', '/api/users/*', '/api/divine', '/api/oracle/plan'],
+    endpoints: ['/api/health', '/api/ai/providers', '/api/ai/interpret', '/api/ai/interpret/stream', '/api/users/*', '/api/divine', '/api/oracle/plan', '/api/oracle/run', '/api/oracle/runs/:id', '/api/oracle/runs/:id/resume'],
     time: Date.now(),
   });
 });
