@@ -54,6 +54,7 @@ export default function HomePage() {
               入九术之门
             </SealButton>
             <SealButton to="/art/bazi" ghost>先问八字</SealButton>
+            <SealButton to="/oracle" ghost>开启神谕仪式</SealButton>
           </div>
           <ScrollHint />
           <div className="hero-vert" aria-hidden="true">

@@ -41,6 +41,7 @@ export default function SiteNav() {
         <nav className="nav-links" aria-label="主导航">
           <Link to="/" className={pathname === '/' && !isArt ? 'active' : ''}>首页</Link>
           <ArtsDropdown active={isArt} />
+          <Link to="/oracle" className={pathname.startsWith('/oracle') ? 'active' : ''}>神谕之殿</Link>
           <Link to="/classics" className={isActive('classics') ? 'active' : ''}>古籍</Link>
           <Link to="/academy" className={isActive('academy') ? 'active' : ''}>学馆</Link>
           <Link to="/about" className={isActive('about') ? 'active' : ''}>缘起</Link>

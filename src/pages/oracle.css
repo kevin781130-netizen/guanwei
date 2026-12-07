@@ -1,0 +1,29 @@
+
+.oracle-temple{color:#f5ecd9;background:radial-gradient(ellipse at 50% 0%,#38254d 0%,#171122 43%,#100d18 100%);min-height:75vh;padding:clamp(24px,5vw,72px) 16px;line-height:1.75;overflow-wrap:anywhere}
+.oracle-shell{max-width:820px;margin:auto}
+.oracle-heading{text-align:center;margin:0 0 30px;color:#e6c68b}
+.oracle-heading>span{display:block;font-size:40px;line-height:1}
+.oracle-heading p{font-size:.8rem;letter-spacing:.22em;margin:.8rem 0}
+.oracle-temple h1{font-size:clamp(2rem,5vw,3.2rem);letter-spacing:.18em;color:#f3d59c;margin:.5rem 0 1rem}
+.oracle-temple h2,.oracle-temple h3,.oracle-temple h4{color:#e9ca92;margin:1rem 0 .65rem}
+.oracle-temple p{margin:.65rem 0;white-space:pre-wrap}
+.oracle-panel{border:1px solid #816544;border-radius:16px;background:#21192e;padding:clamp(16px,4vw,32px);margin:20px 0;box-shadow:0 12px 42px #08060d70}
+.oracle-form label{display:block;margin:14px 0 6px;color:#f0d8aa}
+.oracle-form textarea,.oracle-form select{display:block;width:100%;box-sizing:border-box;color:#f5ecd9;background:#15101f;border:1px solid #806c93;border-radius:8px;padding:12px;font:inherit}
+.oracle-form textarea{resize:vertical}
+.oracle-muted{color:#c5b8ce;font-size:.88rem}
+.oracle-button{display:inline-block;border:1px solid #d0a96a;border-radius:8px;color:#20152b;background:#e7c58c;padding:.65rem 1.2rem;margin:.6rem 0;text-decoration:none;font:inherit;cursor:pointer}
+.oracle-button.secondary{background:transparent;color:#e7c58c}
+.oracle-button:disabled{opacity:.55;cursor:wait}
+.oracle-temple :focus-visible{outline:2px solid #f3d59c;outline-offset:4px}
+.oracle-temple [role=alert]{color:#ffbdba}
+.oracle-actions{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px}
+.oracle-actions a{color:#e7c58c;text-decoration:underline}
+.oracle-stages{list-style:none;margin:0;padding:0}
+.oracle-stages>li,.oracle-school{border-left:2px solid #ac8c58;padding:10px 16px;margin:16px 0;background:#2c2239;border-radius:0 8px 8px 0}
+.oracle-stages>li>div{display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px;color:#e9ca92}
+.oracle-stages>li>div span,.oracle-school small{font-size:.8rem;color:#c5b8ce}
+.oracle-temple details{margin:.6rem 0}.oracle-temple summary{cursor:pointer;color:#e7c58c}
+.oracle-temple pre{max-height:280px;overflow:auto;white-space:pre-wrap;font-size:.8rem;background:#15101f;padding:10px}
+.oracle-report ul{padding-left:1.4rem;list-style:disc}.oracle-report li{margin:.4rem 0}
+.oracle-overview{border-bottom:1px solid #816544;padding-bottom:16px}

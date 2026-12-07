@@ -385,3 +385,63 @@ export async function apiHourInfer(params: {
   }
   return res.json();
 }
+
+
+// ORACLE TEMPLE：只传问题、档案 ID 和幂等键；所有术数计算在服务端。
+// 不走匿名 claimToken 回退，避免误用另一个账号的本地凭据。
+export interface OracleReport {
+  title: string;
+  overview: string;
+  schoolFindings: { artId: string; artName: string; role: string; finding: string; evidence: string[] }[];
+  agreements: string[];
+  disagreements: string[];
+  advice: { action: string; rationale: string }[];
+  conclusion: string;
+  disclaimer: string;
+}
+export interface OracleRunRequest {
+  question: string;
+  profileId: string;
+  maxStages: number;
+  requestId: string;
+}
+type OracleStageStatus = 'pending' | 'running' | 'completed' | 'failed';
+export interface OracleRun {
+  id: string;
+  profileId: string;
+  ritualAt: string;
+  plan: import('@core/engine/ritualPlanner').RitualPlan;
+  status: OracleStageStatus | 'no_stages';
+  stages: { stage: import('@core/engine/ritualPlanner').RitualStage; status: OracleStageStatus; resultRaw: unknown; failureCode: string | null }[];
+  canResume: boolean;
+  blocked: boolean;
+  aiInterpretation: { status: OracleStageStatus; report: OracleReport | null; failureCode: string | null };
+}
+
+export class OracleApiError extends Error {
+  constructor(public status: number, public code: string, message: string) {
+    super(message);
+    this.name = 'OracleApiError';
+  }
+}
+
+async function oracleRequest(path: string, token: string, body?: object): Promise<OracleRun> {
+  if (!token) throw new OracleApiError(401, 'AUTH_REQUIRED', '请重新入馆取得服务端凭据。');
+  const res = await fetch(API_BASE + '/oracle' + path, {
+    method: body === undefined ? 'GET' : 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Guanwei-Token': token },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  });
+  const data = await res.json().catch(() => null);
+  if (!res.ok) throw new OracleApiError(res.status, data?.error || 'ORACLE_HTTP_ERROR', data?.message || '仪式请求失败（' + res.status + '）。');
+  if (!data?.ok || typeof data.ritual?.id !== 'string' || !data.ritual.aiInterpretation) {
+    throw new OracleApiError(502, 'ORACLE_BAD_RESPONSE', '仪式响应不完整，请查询原记录或重试原请求。');
+  }
+  return data.ritual as OracleRun;
+}
+export const apiOracle = {
+  run: (token: string, input: OracleRunRequest) => oracleRequest('/run', token, input),
+  read: (token: string, id: string) => oracleRequest('/runs/' + encodeURIComponent(id), token),
+  resume: (token: string, id: string) => oracleRequest('/runs/' + encodeURIComponent(id) + '/resume', token, {}),
+  interpret: (token: string, id: string, retry = false) => oracleRequest('/runs/' + encodeURIComponent(id) + '/interpret', token, { retry }),
+};

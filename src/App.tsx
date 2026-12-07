@@ -23,12 +23,13 @@ import AcademyPage from '@/pages/AcademyPage';
 import HistoryPage from '@/pages/HistoryPage';
 import AuthPage from '@/pages/AuthPage';
 import SpreadEditorPage from '@/pages/SpreadEditorPage';
+import OracleTemplePage from '@/pages/OracleTemplePage';
 
 // 进入九术模块视图时滚动置顶（instant，无动画）
 function ScrollTopOnArt() {
   const location = useLocation();
   useEffect(() => {
-    if (location.pathname.startsWith('/art/')) {
+    if ((location.pathname.startsWith('/art/') || location.pathname.startsWith('/oracle'))) {
       window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
     }
   }, [location.pathname]);
@@ -57,6 +58,7 @@ export default function App() {
           <Route path="/auth" element={<AuthPage />} />
           <Route path="/spread-editor" element={<SpreadEditorPage />} />
           <Route path="/demo" element={<DemoPage />} />
+          <Route path="/oracle/:id?" element={<OracleTemplePage />} />
           <Route path="/art/:artId" element={<ModulePage />} />
           <Route path="*" element={<HomePage />} />
         </Routes>
