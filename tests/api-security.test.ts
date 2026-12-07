@@ -39,7 +39,7 @@ async function waitReady(url: string, ms = 40000): Promise<void> {
 }
 
 beforeAll(async () => {
-  procs.push(spawn('npx', ['tsx', 'src/index.ts'], {
+  procs.push(spawn(process.execPath, [path.join(process.cwd(), 'node_modules', 'tsx', 'dist', 'cli.mjs'), 'src/index.ts'], {
     cwd: path.join(process.cwd(), 'server'),
     // 显式指定两个数据文件（短路 dataDir 的「旧路径迁移」）：避免把项目内开发数据复制进临时目录
     env: {
@@ -49,12 +49,12 @@ beforeAll(async () => {
     },
     stdio: 'ignore',
   }));
-  procs.push(spawn('npx', ['tsx', 'packages/guanwei-api/src/server.ts'], {
+  procs.push(spawn(process.execPath, [path.join(process.cwd(), 'node_modules', 'tsx', 'dist', 'cli.mjs'), 'packages/guanwei-api/src/server.ts'], {
     cwd: process.cwd(),
     env: { ...process.env, GUANWEI_API_PORT: String(API_PORT), GUANWEI_API_HOST: '127.0.0.1', GUANWEI_API_RATE_MAX: '3' },
     stdio: 'ignore',
   }));
-  procs.push(spawn('npx', ['tsx', 'packages/guanwei-api/src/server.ts'], {
+  procs.push(spawn(process.execPath, [path.join(process.cwd(), 'node_modules', 'tsx', 'dist', 'cli.mjs'), 'packages/guanwei-api/src/server.ts'], {
     cwd: process.cwd(),
     env: { ...process.env, GUANWEI_API_PORT: String(SSE_PORT), GUANWEI_API_HOST: '127.0.0.1', GUANWEI_API_RATE_MAX: '999', GUANWEI_API_MAX_SSE: '1' },
     stdio: 'ignore',

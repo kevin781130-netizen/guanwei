@@ -30,7 +30,7 @@ describe('ORACLE TEMPLE NPC dialogue API', () => {
     vi.unstubAllGlobals();
   });
 
-  it('calls the versioned game dialogue endpoint with the player's token and request body', async () => {
+  it("calls the versioned game dialogue endpoint with the player's token and request body", async () => {
     fetchMock.mockResolvedValue(jsonResponse({ ok: true, dialogue }));
     const input = {
       npcRole: 'ritual-guide',

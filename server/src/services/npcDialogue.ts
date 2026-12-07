@@ -1,7 +1,7 @@
 import type { ChatMessage } from './llmProvider.js';
 import type { ChartArtId } from '../../../shared/core/engine/chart.js';
 import type { StoredRitual, StoredStage } from './ritualStore.js';
-import { verifyEvidence, type EvidenceSource, type RitualEvidenceRef } from './ritualEvidence.js';
+import { verifyEvidence, RitualValidationError, type EvidenceSource, type RitualEvidenceRef } from './ritualEvidence.js';
 
 export type NpcDialogueRole = 'ritual-guide' | 'school-interpreter' | 'synthesis-oracle';
 export interface NpcDialogueRequest {
@@ -153,7 +153,15 @@ export function parseNpcDialogue(text: string, run: StoredRitual, request: NpcDi
   if (!Array.isArray(value.choices) || value.choices.length < 1 || value.choices.length > 3) throw invalid('choices', 'CHOICE_COUNT');
   const choices = value.choices.map(choice => cleanText(choice, 48));
   if (choices.some(choice => !choice)) throw invalid('choices', 'CHOICE_TEXT');
-  const references = verifyEvidence(value.references, context.sources, context.minSchools, 'npcDialogue.references');
+  let references: RitualEvidenceRef[];
+  try {
+    references = verifyEvidence(value.references, context.sources, context.minSchools, 'npcDialogue.references');
+  } catch (error) {
+    if (error instanceof RitualValidationError) {
+      throw invalid('references', error.code);
+    }
+    throw error;
+  }
   return {
     npcRole: request.npcRole,
     ...(context.selectedStage ? { artId: context.selectedStage.stage.artId } : {}),
