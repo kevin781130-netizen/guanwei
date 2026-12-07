@@ -20,7 +20,7 @@ const ALLOWED_ARTS = new Set<ChartArtId>(RITUAL_ART_IDS);
 
 // 先检查整个计划及准备好的输入；任何结构错误均在首次抽牌前拒绝。
 // 这是内部服务契约，不接收 HTTP 客户端自行提交的 plan 或 inputs。
-function prepareStages(plan: RitualPlan, inputs: PreparedRitualInputs) {
+export function prepareStages(plan: RitualPlan, inputs: PreparedRitualInputs) {
   if (!Number.isInteger(plan.maxStages) || plan.maxStages < 1 || plan.maxStages > 3
     || !Array.isArray(plan.stages) || plan.stages.length > plan.maxStages) {
     throw new Error('RITUAL_INVALID_STAGE_COUNT');
@@ -41,6 +41,13 @@ function prepareStages(plan: RitualPlan, inputs: PreparedRitualInputs) {
   });
 }
 
+/** 唯一单阶段调用入口，内存执行与持久化执行共同使用。 */
+export function calculateStageSnapshot(stage: RitualStage, inputs: Record<string, unknown>, calculate: RitualCalculator = chartCalc): RitualStageSnapshot {
+  const raw = calculate(stage.artId, structuredClone(inputs));
+  if (raw == null) throw new Error('RITUAL_EMPTY_CHART');
+  return { stage: structuredClone(stage), inputs: structuredClone(inputs), resultRaw: structuredClone(raw) };
+}
+
 /**
  * 按计划顺序执行，每一术最多调用一次。
  * preparedInputs 由可信的服务端输入适配器提供，负责术数专属字段的校验及转换。
@@ -58,14 +65,7 @@ export function executeRitual(
 
   for (const [index, item] of prepared.entries()) {
     try {
-      // 给引擎另一份输入副本，避免其修改快照。
-      const raw = calculate(item.stage.artId, structuredClone(item.inputs));
-      if (raw == null) throw new Error('RITUAL_EMPTY_CHART');
-      completed.push({
-        stage: item.stage,
-        inputs: item.inputs,
-        resultRaw: structuredClone(raw),
-      });
+      completed.push(calculateStageSnapshot(item.stage, item.inputs, calculate));
     } catch {
       return {
         status: 'failed',

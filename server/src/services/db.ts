@@ -79,6 +79,32 @@ export function getDb(): DatabaseSync {
       created_at  INTEGER NOT NULL
     );
 
+    CREATE TABLE IF NOT EXISTS ritual_runs (
+      id TEXT PRIMARY KEY,
+      username TEXT NOT NULL REFERENCES users(username),
+      request_id TEXT NOT NULL,
+      profile_id TEXT NOT NULL,
+      plan_json TEXT NOT NULL,
+      ritual_at TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      UNIQUE(username, request_id)
+    );
+    CREATE INDEX IF NOT EXISTS idx_ritual_owner ON ritual_runs(username, created_at DESC);
+    CREATE TABLE IF NOT EXISTS ritual_stages (
+      ritual_id TEXT NOT NULL REFERENCES ritual_runs(id) ON DELETE CASCADE,
+      priority INTEGER NOT NULL CHECK(priority BETWEEN 1 AND 3),
+      art_id TEXT NOT NULL,
+      stage_json TEXT NOT NULL,
+      inputs_json TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','running','completed','failed')),
+      claim_token TEXT,
+      result_json TEXT,
+      failure_code TEXT,
+      updated_at INTEGER NOT NULL,
+      PRIMARY KEY(ritual_id, priority),
+      UNIQUE(ritual_id, art_id)
+    );
+
     CREATE TABLE IF NOT EXISTS meta (
       k TEXT PRIMARY KEY,
       v TEXT NOT NULL
