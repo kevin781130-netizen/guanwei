@@ -1,6 +1,7 @@
 // ORACLE TEMPLE: 同一 SQLite 库、原子认领、一次起占；未确认的 running 绝不自动重试。
 import { randomUUID } from 'node:crypto';
 import { getDb, withTx } from './db.js';
+import { chooseAdaptiveStage, type AdaptiveCandidate } from './ritualAdaptive.js';
 import type { RitualPlan, RitualStage } from '../../../shared/core/engine/ritualPlanner.js';
 import { prepareStages, calculateStageSnapshot, type PreparedRitualInputs, type RitualCalculator } from './ritualOrchestrator.js';
 
@@ -35,6 +36,7 @@ export interface CreateRitualArgs {
   plan: RitualPlan;
   inputs: PreparedRitualInputs;
   ritualAt: Date;
+  reserve?: AdaptiveCandidate[];
 }
 interface RunRow {
   id: string; profile_id: string; ritual_at: string; plan_json: string;
@@ -106,10 +108,18 @@ export function createRitual(args: CreateRitualArgs): StoredRitual {
     }
     if (!(args.ritualAt instanceof Date) || !Number.isFinite(args.ritualAt.getTime())) throw new Error('RITUAL_INVALID_TIME');
     const prepared = prepareStages(args.plan, args.inputs);
+    const reserve = args.reserve || [];
+    if (reserve.length > 2 || (reserve.length && (prepared.length !== 2 || args.plan.maxStages !== 3))) throw new Error('RITUAL_BAD_ADAPTIVE_RESERVE');
+    const seenReserve = new Set<string>();
+    for (const candidate of reserve) {
+      if (seenReserve.has(candidate.stage.artId)) throw new Error('RITUAL_BAD_ADAPTIVE_RESERVE');
+      seenReserve.add(candidate.stage.artId);
+      prepareStages({ ...args.plan, stages: [...args.plan.stages, candidate.stage] }, { ...args.inputs, [candidate.stage.artId]: candidate.inputs });
+    }
     const id = 'r_' + randomUUID();
     const now = Date.now();
-    d.prepare('INSERT INTO ritual_runs (id, username, request_id, profile_id, plan_json, ritual_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
-      .run(id, args.username, args.requestId, args.profileId, JSON.stringify(args.plan), args.ritualAt.toISOString(), now);
+    d.prepare('INSERT INTO ritual_runs (id, username, request_id, profile_id, plan_json, ritual_at, created_at, adaptive_reserve_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(id, args.username, args.requestId, args.profileId, JSON.stringify(args.plan), args.ritualAt.toISOString(), now, reserve.length ? JSON.stringify(reserve) : null);
     const insert = d.prepare('INSERT INTO ritual_stages (ritual_id, priority, art_id, stage_json, inputs_json, updated_at) VALUES (?, ?, ?, ?, ?, ?)');
     for (const item of prepared) {
       insert.run(id, item.stage.priority, item.stage.artId, JSON.stringify(item.stage), JSON.stringify(item.inputs), now);
@@ -134,6 +144,31 @@ export function claimNextStage(username: string, id: string): StageClaim | null 
   });
 }
 
+// Same transaction as final base-stage completion: no visible completed state before the adaptive decision.
+function settleAdaptiveReserve(username: string, id: string): void {
+  const d = getDb();
+  const row = d.prepare('SELECT adaptive_reserve_json FROM ritual_runs WHERE id = ? AND username = ?').get(id, username) as { adaptive_reserve_json: string | null } | undefined;
+  if (!row?.adaptive_reserve_json) return;
+  const run = readOwned(username, id);
+  if (!run || run.status !== 'completed') return;
+  const reserve: AdaptiveCandidate[] = JSON.parse(row.adaptive_reserve_json);
+  const { candidate, decision } = chooseAdaptiveStage(run.stages, reserve);
+  const plan = { ...run.plan, adaptiveDecision: decision };
+  if (candidate) {
+    const expanded = { ...plan, stages: [...plan.stages, candidate.stage] };
+    const allInputs: PreparedRitualInputs = {};
+    for (const stage of run.stages) allInputs[stage.stage.artId] = stage.inputs;
+    allInputs[candidate.stage.artId] = candidate.inputs;
+    prepareStages(expanded, allInputs);
+    d.prepare('INSERT INTO ritual_stages (ritual_id, priority, art_id, stage_json, inputs_json, updated_at) VALUES (?, ?, ?, ?, ?, ?)')
+      .run(id, candidate.stage.priority, candidate.stage.artId, JSON.stringify(candidate.stage), JSON.stringify(candidate.inputs), Date.now());
+    plan.stages = expanded.stages;
+  }
+  const changed = d.prepare('UPDATE ritual_runs SET plan_json = ?, adaptive_reserve_json = NULL WHERE id = ? AND username = ? AND adaptive_reserve_json IS NOT NULL AND ai_status = ?')
+    .run(JSON.stringify(plan), id, username, 'pending');
+  if (Number(changed.changes) !== 1) throw new Error('RITUAL_ADAPTIVE_COMMIT_CONFLICT');
+}
+
 function finishStage(username: string, claim: StageClaim, status: 'completed' | 'failed', json: string | null): boolean {
   return withTx(() => {
     const changed = getDb().prepare(
@@ -142,7 +177,9 @@ function finishStage(username: string, claim: StageClaim, status: 'completed' | 
       "AND EXISTS (SELECT 1 FROM ritual_runs WHERE id = ? AND username = ?)"
     ).run(status, json, status === 'failed' ? 'CHART_FAILED' : null, Date.now(),
       claim.ritualId, claim.stage.priority, claim.stage.artId, claim.token, claim.ritualId, username);
-    return Number(changed.changes) === 1;
+    if (Number(changed.changes) !== 1) return false;
+    if (status === 'completed') settleAdaptiveReserve(username, claim.ritualId);
+    return true;
   });
 }
 

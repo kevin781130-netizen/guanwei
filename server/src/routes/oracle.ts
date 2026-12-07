@@ -1,7 +1,8 @@
 import { Router, type Request, type Response } from 'express';
 import { planRitual } from '../../../shared/core/engine/ritualPlanner.js';
 import { resolveTokenUser, type TokenUser } from '../services/auth.js';
-import { inspectBirthProfile, availableRitualArts, prepareRitualInputs } from '../services/ritualInputs.js';
+import { inspectBirthProfile, availableRitualArts } from '../services/ritualInputs.js';
+import { prepareAdaptiveRitual } from '../services/ritualAdaptive.js';
 import {
   createRitual, executeStoredRitual, getRitual, getRitualByRequest, listRituals,
   claimRitualInterpretation, completeRitualInterpretation, failRitualInterpretation,
@@ -136,8 +137,8 @@ router.post('/run', (req, res) => {
     if (!profile) return profileNotFound(res);
     const ritualAt = new Date();
     const { plan } = buildPlan(input.question, input.maxStages, profile.value);
-    const inputs = prepareRitualInputs(plan, profile.value, ritualAt);
-    const run = createRitual({ username: auth.username, requestId, profileId: input.profileId, plan, inputs, ritualAt });
+    const prepared = prepareAdaptiveRitual(plan, profile.value, ritualAt);
+    const run = createRitual({ username: auth.username, requestId, profileId: input.profileId, ...prepared, ritualAt });
     return replyRun(res, executeStoredRitual(auth.username, run.id));
   } catch (error) { return failRequest(res, error); }
 });

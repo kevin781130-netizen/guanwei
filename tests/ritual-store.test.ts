@@ -175,4 +175,49 @@ describe('ORACLE TEMPLE persistent ritual store', () => {
     expect(new Set([...first.items, ...second.items].map(x => x.id)).size).toBe(first.items.length + second.items.length);
   });
 
+
+  it('appends an eligible third school atomically after the saved base results and never redraws', () => {
+    const input = args('adaptive-append');
+    const natal = planRitual({ question: input.plan.question, hasBirthProfile: true }).stages[2];
+    const run = store.createRitual({ ...input, reserve: [{ stage: natal, inputs: { frozen: true } }] });
+    expect(run.stages).toHaveLength(2);
+    const first = store.claimNextStage('alice', run.id)!;
+    expect(store.completeStage('alice', first, { cards: [{ reversed: true }, { reversed: false }] })).toBe(true);
+    db.closeDb();
+    const second = store.claimNextStage('alice', run.id)!;
+    expect(store.completeStage('alice', second, { chuanMethod: '知一课' })).toBe(true);
+    const expanded = store.getRitual('alice', run.id)!;
+    expect(expanded.status).toBe('pending');
+    expect(expanded.plan.adaptiveDecision).toMatchObject({ action: 'append', artId: 'ziwei' });
+    expect(expanded.stages).toHaveLength(3);
+    expect(() => store.claimRitualInterpretation('alice', run.id)).toThrow('RITUAL_STAGES_NOT_COMPLETE');
+    expect(store.claimNextStage('bob', run.id)).toBeNull();
+    db.closeDb();
+    const calculate = vi.fn((art: string, inputs: unknown) => ({ art, inputs }));
+    const done = store.executeStoredRitual('alice', run.id, calculate)!;
+    expect(done.status).toBe('completed');
+    expect(calculate.mock.calls).toEqual([['ziwei', { frozen: true }]]);
+    expect(done.stages[0].resultRaw).toEqual({ cards: [{ reversed: true }, { reversed: false }] });
+    store.executeStoredRitual('alice', run.id, calculate);
+    expect(calculate).toHaveBeenCalledTimes(1);
+  });
+
+  it('stops without a third school when no configured signal is present', () => {
+    const input = args('adaptive-stop');
+    const natal = planRitual({ question: input.plan.question, hasBirthProfile: true }).stages[2];
+    const run = store.createRitual({ ...input, reserve: [{ stage: natal, inputs: {} }] });
+    const calc = vi.fn((art: string) => art === 'tarot' ? { cards: [{ reversed: false }, { reversed: false }] } : { chuanMethod: '知一课' });
+    const done = store.executeStoredRitual('alice', run.id, calc)!;
+    expect(done.status).toBe('completed');
+    expect(done.stages).toHaveLength(2);
+    expect(done.plan.adaptiveDecision).toMatchObject({ action: 'stop', signals: [] });
+    expect(calc).toHaveBeenCalledTimes(2);
+  });
+
+  it('rejects duplicate or over-budget reserve before any engine executes', () => {
+    const input = args('adaptive-invalid');
+    expect(() => store.createRitual({ ...input, reserve: [{ stage: { ...input.plan.stages[0], priority: 3 }, inputs: {} }] })).toThrow();
+    expect(store.getRitualByRequest('alice', 'adaptive-invalid')).toBeNull();
+  });
+
 });
