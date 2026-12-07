@@ -44,6 +44,7 @@ beforeAll(async () => {
     // 显式指定两个数据文件（短路 dataDir 的「旧路径迁移」）：避免把项目内开发数据复制进临时目录
     env: {
       ...process.env, PORT: String(PORT), HOST: '127.0.0.1',
+      LLM_GEMINI_KEY: '', LLM_GROQ_KEY: '', LLM_DEEPSEEK_KEY: '', LLM_QWEN_KEY: '', LLM_CUSTOM_KEY: '',
       GUANWEI_DATA_DIR: path.join(TMP, 'nested', 'data'), GUANWEI_DB_FILE: SQLITE, GUANWEI_USERS_DB: USERS_DB, GUANWEI_RATE_AUTH: '1000',
     },
     stdio: 'ignore',

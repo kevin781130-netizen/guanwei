@@ -1,0 +1,36 @@
+# ORACLE TEMPLE — release gate
+
+Audit baseline: `cc860e373ce3e805d1d5c6d50e6cba10d7057ba6` (2026-12-07). Static inspection only.
+No release, merge to main, external model invocation or deployment is authorized by this audit.
+
+## Evidence and blockers
+
+| Priority | Finding | Required acceptance |
+| --- | --- | --- |
+| P0 | Existing CI only ran on main/PR; this development branch had zero runs at audit time. | Both TypeScript checks, full Vitest, package/boundary guards, build and DB smoke must pass on the exact candidate SHA. This change enables the existing CI on this branch only, not deployment. |
+| P1 | Traditional Chinese question routing missed characters and Taiwanese variants. | Keyword normalization and regressions added; not a full language converter. Verify semantic routing and original text retention. |
+| P1 | Native six-coin implementation uses four equally probable buckets (liuyao.ts: floor(rng()*4)); three fair coins instead have 1:3:3:1 probabilities. | Agree on the intended method, then validate distribution and seeded regression before changing the shared engine. No algorithm changed in this audit. |
+| P1 | Clock-based schools use server-local Date; astrology assumes UTC+8 and birth profiles lack independent timezone. | Fix/verify deployment timezone and restart consistency, decide supported birth timezone range; compare native reference fixtures. |
+| P1 | Ritual reports and adaptive decisions send questions/derived chart data to configured LLM. | Review explicit consent, disclosure, retention and deletion/export policies before public rollout. |
+| P1 | No application-level fetch deadline in the shared Provider. | Bound network/response wait, retain recovery fencing, verify no automatic redraw or duplicate model call. |
+| P1 | Recovery cancels a claim, not the already-sent HTTP call; no automated proof of worker death. | Test actual crash/restart, late result, concurrent recovery, migration and request idempotency on a real SQLite DB. |
+| P1 | Citation verifier checks fields and structure, not factual correctness of free-text interpretations. | Real model tests with malformed output, unsupported assertions and safety boundaries; do not claim predictive accuracy. |
+| P2 | Tarot presentation is symbolic; no full card artwork or individual favorites. | Real-browser desktop/mobile checks and optional polish only after engineering gate. |
+
+## Architecture
+
+- Reuse existing chartCalc dispatcher, existing SQLite and LLM Provider. No new runtime or parallel calculation engine.
+- Existing independent memory executor remains a testable pure orchestration helper; persistent API uses the same stage calculator, not a second chart implementation.
+- The earlier solarDate and liuyao frozen date propagation fixes are present in chart.ts. Native nine-school numerical/calendar correctness remains unverified until test evidence is produced.
+- Ownership, claim fencing, idempotency and report citation checks are implemented; no claim of PASS based on source inspection.
+
+## Release checklist
+
+- [ ] CI for exact candidate SHA passes, including regression suite.
+- [ ] Real browser: login/profile selection, Traditional Chinese input, new ritual, result reveal, historical read, interrupted request, recovery.
+- [ ] Nine-school reference comparison and time-zone boundaries.
+- [ ] Test real configured LLM: valid report, invalid citation repair, capped requests, outage, cancellation.
+- [ ] Review storage privacy, network timeout and actual restart handling.
+- [ ] User approves release after remaining blockers resolved.
+
+Status: NOT_RELEASE_READY. No test results inferred from the presence of test code.

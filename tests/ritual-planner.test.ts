@@ -67,4 +67,21 @@ describe('ORACLE TEMPLE Ritual Planner', () => {
   it('空白问题明确拒绝规划', () => {
     expect(() => planRitual({ question: '   ' })).toThrow('RitualPlanner 需要非空问题');
   });
+
+  it('routes Traditional Chinese love questions while retaining the original question', () => {
+    const original = '我和他會複合嗎？';
+    const plan = planRitual({ question: original, hasBirthProfile: true });
+    expect(plan.question).toBe(original);
+    expect(plan.domain).toBe('love');
+    expect(plan.scene).toBe('love');
+    expect(plan.stages.map(s => s.artId)).toEqual(['tarot', 'liuren', 'ziwei']);
+  });
+
+  it('keeps Traditional Chinese timing and health routing consistent', () => {
+    expect(planRitual({ question: '我什麼時候出發比較好？' }).stages.map(s => s.artId)).toEqual(['qimen', 'xiaoliuren']);
+    const health = planRitual({ question: '我的身體健康狀況如何？' });
+    expect(health.domain).toBe('health');
+    expect(health.warnings.some(w => w.includes('不作医学诊断'))).toBe(true);
+  });
+
 });

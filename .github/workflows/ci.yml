@@ -2,15 +2,23 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, feat/oracle-temple-multi-school-20261207]
   pull_request:
     branches: [main]
+
+permissions:
+  contents: read
 
 jobs:
   test-build:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
+      LLM_GEMINI_KEY: ''
+      LLM_GROQ_KEY: ''
+      LLM_DEEPSEEK_KEY: ''
+      LLM_QWEN_KEY: ''
+      LLM_CUSTOM_KEY: ''
       TZ: Asia/Shanghai   # 历法引擎按北京钟表语义，避免 runner UTC 时区导致月将/节气判定漂移
       SWE_PYTHON: python3 # 星历对照测试用系统 python（已装 pyswisseph）
     steps:

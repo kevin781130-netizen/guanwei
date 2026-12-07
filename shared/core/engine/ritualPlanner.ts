@@ -2,6 +2,7 @@
 import type { ChartArtId } from './chart.js';
 import { analyzeQuestionFit, artNameOf, detectDomain, type QuestionDomain } from './questionFit.js';
 import { analyzeQuestion } from './semanticAnalyzer.js';
+import { normalizeQuestionKeywords } from './questionKeywords.js';
 
 export const RITUAL_ART_IDS = [
   'bazi', 'ziwei', 'astrology', 'qimen', 'meihua',
@@ -129,7 +130,7 @@ export function planRitual(input: RitualPlannerInput): RitualPlan {
     (input.availableArts ?? RITUAL_ART_IDS).filter((id) => (RITUAL_ART_IDS as readonly string[]).includes(id)),
   );
   const detected = detectDomain(question);
-  const semantic = analyzeQuestion(question);
+  const semantic = analyzeQuestion(normalizeQuestionKeywords(question));
   const fits = new Map<ChartArtId, ReturnType<typeof analyzeQuestionFit>>(
     RITUAL_ART_IDS.map((artId) => [artId, analyzeQuestionFit(artId, question)]),
   );

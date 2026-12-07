@@ -35,4 +35,14 @@ describe('问题适配性分析', () => {
     const fit = analyzeQuestionFit('xiaoliuren', '我的人生方向该往哪里走');
     expect(fit.suitable).toBe(false);
   });
+
+  it('recognizes common Traditional Chinese and uppercase English keywords', () => {
+    for (const [question, domain] of [
+      ['我和前任會複合嗎', 'love'], ['我的事業前景', 'career'], ['這筆投資會賺錢嗎', 'wealth'],
+      ['我的東西不見了', 'lost'], ['我什麼時候出發', 'timing'],
+      ['我的身體狀況', 'health'], ['該不該接受新 OFFER', 'career'], ['我很焦慮', 'mind'],
+    ]) expect(detectDomain(question).domain).toBe(domain);
+    expect(analyzeQuestionFit('qimen', '我和他會複合嗎').suitable).toBe(false);
+  });
+
 });
