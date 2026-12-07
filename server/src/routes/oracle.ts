@@ -9,7 +9,8 @@ import {
   claimAdaptiveReasoning, completeAdaptiveReasoning, recoverRitual, ownsInterpretationClaim,
   type StoredRitual,
 } from '../services/ritualStore.js';
-import { activeProvider, chatOnce } from '../services/llmProvider.js';
+import { activeProvider } from '../services/llmProvider.js';
+import { createRitualBudget } from '../services/ritualBudget.js';
 import { buildAdaptiveMessages, parseAdaptiveDecision } from '../services/ritualReasoning.js';
 import { generateVerifiedRitualReport } from '../services/ritualCorrection.js';
 
@@ -129,7 +130,7 @@ async function executeWithReasoning(username: string, id: string) {
   if (!claim) return getRitual(username, id);
   let decision: NonNullable<typeof base.plan.adaptiveDecision> | undefined;
   try {
-    if (activeProvider()) decision = parseAdaptiveDecision(await chatOnce(buildAdaptiveMessages(claim), { retry: false }), claim);
+    if (activeProvider()) decision = parseAdaptiveDecision(await createRitualBudget('reasoning')(buildAdaptiveMessages(claim)), claim);
   } catch {
     // Model errors or invalid evidence fall back to deterministic rules, without re-drawing.
   }
@@ -205,9 +206,10 @@ router.post('/runs/:id/interpret', async (req, res) => {
   try {
     const run = getRitual(auth.username, req.params.id);
     if (!run) throw new Error('RITUAL_NOT_FOUND');
+    const generate = createRitualBudget('synthesis');
     const report = await generateVerifiedRitualReport(run, messages => {
       if (!ownsInterpretationClaim(auth.username, claim)) throw new Error('RITUAL_AI_CLAIM_LOST');
-      return chatOnce(messages, { retry: false });
+      return generate(messages);
     });
     if (!completeRitualInterpretation(auth.username, claim, report)) {
       throw new Error('RITUAL_AI_CLAIM_LOST');
@@ -215,16 +217,20 @@ router.post('/runs/:id/interpret', async (req, res) => {
     const saved = getRitual(auth.username, req.params.id);
     return replyRun(res, saved);
   } catch (error) {
-    const invalid = error instanceof Error && error.message === 'RITUAL_AI_INVALID_REPORT';
+    const code = error instanceof Error ? error.message : '';
+    const failureCode = code === 'RITUAL_AI_INVALID_REPORT' ? 'AI_INVALID_REPORT'
+      : code === 'AI_TIMEOUT' ? 'AI_TIMEOUT'
+      : code === 'AI_BUDGET_EXHAUSTED' || code === 'AI_RESPONSE_TOO_LARGE' ? 'AI_BUDGET_EXHAUSTED'
+      : code === 'AI_CAPACITY_EXHAUSTED' ? 'AI_CAPACITY_EXHAUSTED' : 'AI_FAILED';
     try {
-      failRitualInterpretation(auth.username, claim, invalid ? 'AI_INVALID_REPORT' : 'AI_FAILED');
+      failRitualInterpretation(auth.username, claim, failureCode);
     } catch {
       // 写库不确定时保留 running；不自动重新调用模型，避免重复消耗额度。
     }
     console.error('[oracle] ritual AI interpretation failed');
-    return res.status(502).json({
+    return res.status(failureCode === 'AI_TIMEOUT' ? 504 : failureCode === 'AI_CAPACITY_EXHAUSTED' ? 503 : 502).json({
       error: 'RITUAL_AI_FAILED',
-      failureCode: invalid ? 'AI_INVALID_REPORT' : 'AI_FAILED',
+      failureCode,
       message: '多流派统合解读未完成；可使用 retry:true 显式重试，已完成的术数结果不会重抽。',
     });
   }

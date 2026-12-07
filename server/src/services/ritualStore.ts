@@ -295,7 +295,7 @@ export function completeRitualInterpretation(
 export function failRitualInterpretation(
   username: string,
   claim: RitualInterpretationClaim,
-  failureCode: 'AI_FAILED' | 'AI_INVALID_REPORT',
+  failureCode: 'AI_FAILED' | 'AI_INVALID_REPORT' | 'AI_TIMEOUT' | 'AI_BUDGET_EXHAUSTED' | 'AI_CAPACITY_EXHAUSTED',
 ): boolean {
   return withTx(() => {
     const changed = getDb().prepare(
