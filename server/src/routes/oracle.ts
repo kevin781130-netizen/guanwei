@@ -202,7 +202,7 @@ router.post('/runs/:id/interpret', async (req, res) => {
     if (!run) throw new Error('RITUAL_NOT_FOUND');
     const messages = buildRitualSynthesisMessages(run);
     const raw = await chatOnce(messages);
-    const report = parseRitualSynthesis(raw, run.stages.map(item => item.stage));
+    const report = parseRitualSynthesis(raw, run);
     if (!completeRitualInterpretation(auth.username, claim, report)) {
       throw new Error('RITUAL_AI_CLAIM_LOST');
     }

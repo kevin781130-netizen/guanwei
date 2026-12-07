@@ -2,6 +2,7 @@ import type { ChartArtId } from '../../../shared/core/engine/chart.js';
 import type { RitualStage } from '../../../shared/core/engine/ritualPlanner.js';
 import type { ChatMessage } from './llmProvider.js';
 import type { StoredRitual } from './ritualStore.js';
+import { verifyEvidence, type RitualEvidenceRef } from './ritualEvidence.js';
 
 export interface RitualSynthesisReport {
   title: string;
@@ -18,6 +19,7 @@ export interface RitualSynthesisReport {
   advice: { action: string; rationale: string }[];
   conclusion: string;
   disclaimer: string;
+  verification: { version: 1; scope: 'citations_only'; overview: RitualEvidenceRef[]; schools: { artId: ChartArtId; refs: RitualEvidenceRef[] }[]; agreements: RitualEvidenceRef[][]; disagreements: RitualEvidenceRef[][]; advice: RitualEvidenceRef[][]; conclusion: RitualEvidenceRef[] };
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -26,13 +28,6 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function cleanText(value: unknown, max = 2000): string {
   return typeof value === 'string' ? value.trim().slice(0, max) : '';
-}
-
-function stringList(value: unknown, maxItems: number, maxText = 600): string[] {
-  if (!Array.isArray(value) || value.length > maxItems) throw new Error('RITUAL_AI_INVALID_REPORT');
-  const values = value.map(item => cleanText(item, maxText));
-  if (values.some(item => !item)) throw new Error('RITUAL_AI_INVALID_REPORT');
-  return values;
 }
 
 /** 只把已完成阶段的真实引擎结果交给模型；不包含内部 inputs、token 或用户档案原文。 */
@@ -72,16 +67,18 @@ export function buildRitualSynthesisMessages(run: StoredRitual): ChatMessage[] {
     'primary 是主占，cross_check 是交叉参照，natal_context 是长期命盘背景；命盘背景不得冒充对当前事件的直接证据。',
     '每项核心判断都要指出来自哪个流派及其具体结果依据；证据不足时降低确定性。将象意解释为参考，不作绝对预言。',
     '健康内容不得作医学诊断、治疗或急救建议；涉及重大人生、财务、法律决策时提醒用户结合现实信息。',
+    '每段总览、独立解读、相合、分歧、建议依据与结论必须带 references。每条引用含 artId、相对 result 的点分 field（数组示例 cards.0.name）、原值转字符串 value。独立解读只能引用本术；相合与分歧至少引用两术；总览与结论覆盖所有已完成术数。单术报告相合与分歧必须为空数组。',
+    '引用必须精确匹配实际字段；不可引用不存在的字段、数组长度、整个对象或重复引用。正文只能是基于所引象征的解释；字段验证不等于解释或预测已获证实。',
     '只输出合法 JSON，不要 Markdown、代码围栏或 JSON 以外的文字。',
     'JSON Schema：',
     JSON.stringify({
       title: '报告标题',
-      overview: '统合总览：直接回应问题，并交代结论确定性',
-      schoolFindings: [{ artId: '必须与输入 artId 完全一致', finding: '该流派的独立解读', evidence: ['该流派结果中的具体事实'] }],
-      agreements: ['不同流派相互印证的判断；没有则空数组'],
-      disagreements: ['不同流派结论或观察层面的差异；没有则空数组'],
-      advice: [{ action: '可执行建议', rationale: '建议依据及对应流派' }],
-      conclusion: '综合结论与不确定性边界',
+      overview: { text: '统合总览', references: [{ artId: '术数ID', field: '实际字段路径', value: '原值字符串' }] },
+      schoolFindings: [{ artId: '必须与输入 artId 完全一致', finding: '该流派的独立解读', references: [{ artId: '本术ID', field: '实际字段路径', value: '原值字符串' }] }],
+      agreements: [{ text: '共同象意；没有则空数组', references: [{ artId: '术数ID', field: '实际字段路径', value: '原值字符串' }] }],
+      disagreements: [{ text: '象意差异；没有则空数组', references: [{ artId: '术数ID', field: '实际字段路径', value: '原值字符串' }] }],
+      advice: [{ action: '可执行建议', rationale: '建议依据', references: [{ artId: '术数ID', field: '实际字段路径', value: '原值字符串' }] }],
+      conclusion: { text: '综合结论与不确定性边界', references: [{ artId: '术数ID', field: '实际字段路径', value: '原值字符串' }] },
       disclaimer: '占卜仅供参考，不构成专业决策依据',
     }, null, 2),
   ].join('\n');
@@ -92,64 +89,71 @@ export function buildRitualSynthesisMessages(run: StoredRitual): ChatMessage[] {
   ];
 }
 
-/** 严格校验模型是否覆盖全部已完成流派；流派名称与角色以服务端计划为准。 */
-export function parseRitualSynthesis(
-  text: string,
-  expectedStages: readonly RitualStage[],
-): RitualSynthesisReport {
-  const cleaned = text.trim().replace(/^\x60{3}(?:json)?\s*/i, '').replace(/\s*\x60{3}$/, '');
+/** All newly generated reports must pass exact field checks against stored snapshots. */
+export function parseRitualSynthesis(text: string, run: StoredRitual): RitualSynthesisReport {
+  const invalid = () => new Error('RITUAL_AI_INVALID_REPORT');
+  if (typeof text !== 'string' || text.length > 100000) throw invalid();
+  if (run.status !== 'completed' || run.stages.length < 1 || run.stages.length > 3
+    || run.stages.length !== run.plan.stages.length
+    || run.stages.some((s, i) => s.status !== 'completed' || s.resultRaw == null || s.stage.artId !== run.plan.stages[i]?.artId)
+    || new Set(run.stages.map(s => s.stage.artId)).size !== run.stages.length) throw invalid();
+  const sources = run.stages.map(s => ({ artId: s.stage.artId, resultRaw: s.resultRaw }));
   let value: unknown;
-  try { value = JSON.parse(cleaned); }
-  catch { throw new Error('RITUAL_AI_INVALID_REPORT'); }
-  if (!isRecord(value)) throw new Error('RITUAL_AI_INVALID_REPORT');
-
+  try { value = JSON.parse(text.trim().replace(/^\x60{3}(?:json)?\s*/i, '').replace(/\s*\x60{3}$/, '')); }
+  catch { throw invalid(); }
+  if (!isRecord(value)) throw invalid();
   const title = cleanText(value.title, 120);
-  const overview = cleanText(value.overview, 2400);
-  const conclusion = cleanText(value.conclusion, 1600);
   const disclaimer = cleanText(value.disclaimer, 500);
-  if (title.length < 2 || overview.length < 20 || conclusion.length < 10 || disclaimer.length < 8) {
-    throw new Error('RITUAL_AI_INVALID_REPORT');
+  if (title.length < 2 || disclaimer.length < 8) throw invalid();
+
+  function cited(item: unknown, minSchools: number, minLength: number, maxLength: number) {
+    if (!isRecord(item)) throw invalid();
+    const text = cleanText(item.text, maxLength);
+    if (text.length < minLength) throw invalid();
+    return { text, refs: verifyEvidence(item.references, sources, minSchools) };
+  }
+  function compared(items: unknown) {
+    if (!Array.isArray(items) || items.length > 8 || (sources.length === 1 && items.length)) throw invalid();
+    return items.map(item => cited(item, 2, 1, 600));
   }
 
-  if (!Array.isArray(value.schoolFindings) || value.schoolFindings.length !== expectedStages.length) {
-    throw new Error('RITUAL_AI_INVALID_REPORT');
-  }
+  const overview = cited(value.overview, sources.length, 20, 2400);
+  const conclusion = cited(value.conclusion, sources.length, 10, 1600);
+  if (!Array.isArray(value.schoolFindings) || value.schoolFindings.length !== sources.length) throw invalid();
   const byArt = new Map<string, Record<string, unknown>>();
   for (const item of value.schoolFindings) {
-    if (!isRecord(item) || typeof item.artId !== 'string' || byArt.has(item.artId)) {
-      throw new Error('RITUAL_AI_INVALID_REPORT');
-    }
+    if (!isRecord(item) || typeof item.artId !== 'string' || byArt.has(item.artId)) throw invalid();
     byArt.set(item.artId, item);
   }
-
-  const schoolFindings = expectedStages.map(stage => {
+  const schools = run.stages.map(({ stage, resultRaw }) => {
     const item = byArt.get(stage.artId);
-    const finding = cleanText(item ? item.finding : undefined, 2400);
-    const evidence = stringList(item ? item.evidence : undefined, 8, 500);
-    if (!item || finding.length < 12 || evidence.length === 0) {
-      throw new Error('RITUAL_AI_INVALID_REPORT');
-    }
-    return {
-      artId: stage.artId,
-      artName: stage.artName,
-      role: stage.role,
-      finding,
-      evidence,
-    };
+    if (!item) throw invalid();
+    const finding = cleanText(item.finding, 2400);
+    if (finding.length < 12) throw invalid();
+    const refs = verifyEvidence(item.references, [{ artId: stage.artId, resultRaw }]);
+    return { artId: stage.artId, artName: stage.artName, role: stage.role, finding,
+      evidence: refs.map(ref => ref.field + ' = ' + ref.value), refs };
   });
-
-  const agreements = stringList(value.agreements === undefined ? [] : value.agreements, 8);
-  const disagreements = stringList(value.disagreements === undefined ? [] : value.disagreements, 8);
-  if (!Array.isArray(value.advice) || value.advice.length < 2 || value.advice.length > 6) {
-    throw new Error('RITUAL_AI_INVALID_REPORT');
-  }
+  const agreements = compared(value.agreements);
+  const disagreements = compared(value.disagreements);
+  if (!Array.isArray(value.advice) || value.advice.length < 2 || value.advice.length > 6) throw invalid();
   const advice = value.advice.map(item => {
-    if (!isRecord(item)) throw new Error('RITUAL_AI_INVALID_REPORT');
+    if (!isRecord(item)) throw invalid();
     const action = cleanText(item.action, 500);
     const rationale = cleanText(item.rationale, 800);
-    if (action.length < 4 || rationale.length < 8) throw new Error('RITUAL_AI_INVALID_REPORT');
-    return { action, rationale };
+    if (action.length < 4 || rationale.length < 8) throw invalid();
+    return { action, rationale, refs: verifyEvidence(item.references, sources) };
   });
-
-  return { title, overview, schoolFindings, agreements, disagreements, advice, conclusion, disclaimer };
+  return {
+    title, overview: overview.text, conclusion: conclusion.text, disclaimer,
+    schoolFindings: schools.map(({ refs, ...school }) => school),
+    agreements: agreements.map(item => item.text), disagreements: disagreements.map(item => item.text),
+    advice: advice.map(({ refs, ...item }) => item),
+    verification: {
+      version: 1, scope: 'citations_only', overview: overview.refs, conclusion: conclusion.refs,
+      schools: schools.map(s => ({ artId: s.artId, refs: s.refs })),
+      agreements: agreements.map(item => item.refs), disagreements: disagreements.map(item => item.refs),
+      advice: advice.map(item => item.refs),
+    },
+  };
 }

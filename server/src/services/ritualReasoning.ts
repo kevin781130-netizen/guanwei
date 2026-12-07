@@ -4,21 +4,7 @@ import type { RitualPlan } from '../../../shared/core/engine/ritualPlanner.js';
 
 type Decision = NonNullable<RitualPlan['adaptiveDecision']>;
 
-// Only own scalar fields; reject prototype keys, objects, and fabricated references.
-function scalarAt(value: unknown, field: string): string | null {
-  if (!field || field.length > 180) return null;
-  let current = value;
-  const parts = field.split('.');
-  if (parts.length > 12) return null;
-  for (const key of parts) {
-    if (!key || ['__proto__', 'prototype', 'constructor'].includes(key)
-      || current === null || typeof current !== 'object'
-      || !Object.prototype.hasOwnProperty.call(current, key)) return null;
-    current = (current as Record<string, unknown>)[key];
-  }
-  return typeof current === 'string' || typeof current === 'number' || typeof current === 'boolean'
-    ? String(current) : null;
-}
+import { scalarAt } from './ritualEvidence.js';
 
 export function buildAdaptiveMessages(claim: AdaptiveClaim): ChatMessage[] {
   const payload = JSON.stringify({

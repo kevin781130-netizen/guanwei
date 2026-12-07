@@ -139,4 +139,24 @@ describe('ORACLE TEMPLE frontend', () => {
     expect(fetchMock.mock.calls.map(call => call[1]?.method)).toEqual(['GET', 'GET']);
   });
 
+
+  it('labels legacy reports as unverified rather than claiming evidence checks', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => response(run('completed'))));
+    open('/oracle/r_test');
+    expect(await screen.findByText('历史报告：尚未经过新版盘面引用核对。')).toBeTruthy();
+  });
+
+  it('displays verified citations without claiming the interpretation is proven', async () => {
+    const ref = { artId: 'tarot', field: 'cards.0.name', value: '愚者' };
+    const saved = run('completed');
+    const payload = { ...saved, aiInterpretation: { ...saved.aiInterpretation, report: { ...report, verification: {
+      version: 1, scope: 'citations_only', overview: [ref], schools: [{ artId: 'tarot', refs: [ref] }],
+      agreements: [], disagreements: [[ref]], advice: [[ref]], conclusion: [ref],
+    } } } };
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ ok: true, ritual: payload }), { status: 200 })));
+    open('/oracle/r_test');
+    expect(await screen.findByText('盘面引用已核对；不代表象意解释或预测已获证实。')).toBeTruthy();
+    expect(screen.getAllByText('tarot · cards.0.name = 愚者').length).toBeGreaterThan(0);
+  });
+
 });

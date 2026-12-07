@@ -389,6 +389,7 @@ export async function apiHourInfer(params: {
 
 // ORACLE TEMPLE：只传问题、档案 ID 和幂等键；所有术数计算在服务端。
 // 不走匿名 claimToken 回退，避免误用另一个账号的本地凭据。
+export interface OracleEvidenceRef { artId: string; field: string; value: string }
 export interface OracleReport {
   title: string;
   overview: string;
@@ -398,6 +399,7 @@ export interface OracleReport {
   advice: { action: string; rationale: string }[];
   conclusion: string;
   disclaimer: string;
+  verification?: { version: 1; scope: 'citations_only'; overview: OracleEvidenceRef[]; schools: { artId: string; refs: OracleEvidenceRef[] }[]; agreements: OracleEvidenceRef[][]; disagreements: OracleEvidenceRef[][]; advice: OracleEvidenceRef[][]; conclusion: OracleEvidenceRef[] };
 }
 export interface OracleRunRequest {
   question: string;
