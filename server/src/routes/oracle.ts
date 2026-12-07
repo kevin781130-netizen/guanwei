@@ -1,86 +1,9 @@
 import { Router } from 'express';
 import { planRitual } from '../../../shared/core/engine/ritualPlanner.js';
 import { resolveTokenUser } from '../services/auth.js';
+import { inspectBirthProfile, availableRitualArts } from '../services/ritualInputs.js';
 
 const router = Router();
-
-type ProfileReadiness = {
-  ready: boolean;
-  status: 'ready' | 'incomplete';
-  missingFields: string[];
-  timePrecision: 'minute' | 'shichen' | null;
-  locationAvailable: boolean;
-};
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return !!value && typeof value === 'object' && !Array.isArray(value);
-}
-
-function isValidBirthDate(value: unknown): boolean {
-  if (typeof value !== 'string') return false;
-  const match = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(value);
-  if (!match) return false;
-
-  const year = Number(match[1]);
-  const month = Number(match[2]);
-  const day = Number(match[3]);
-  if (year < 1900 || year > 2100 || month < 1 || month > 12 || day < 1) return false;
-
-  const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
-  const monthDays = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
-  return day <= monthDays[month - 1];
-}
-
-function isValidBirthTime(value: unknown): boolean {
-  if (typeof value !== 'string') return false;
-  const match = /^(\d{1,2}):([0-5]\d)$/.exec(value);
-  if (!match) return false;
-  const hour = Number(match[1]);
-  return hour >= 0 && hour <= 23;
-}
-
-function hasValidLocation(profile: Record<string, unknown>): boolean {
-  const location = profile.location;
-  if (!isRecord(location)) return false;
-  const lng = location.lng;
-  const lat = location.lat;
-  return typeof lng === 'number' && Number.isFinite(lng) && lng >= -180 && lng <= 180
-    && typeof lat === 'number' && Number.isFinite(lat) && lat >= -90 && lat <= 90;
-}
-
-/**
- * 出生档案只从已验证 token 对应的 SQLite 用户记录读取。
- * 不接受请求体传入的 profile / hasBirthProfile 作为可信资料。
- */
-function inspectBirthProfile(value: unknown): ProfileReadiness {
-  const profile = isRecord(value) ? value : {};
-  const missingFields: string[] = [];
-
-  if (!isValidBirthDate(profile.birthDate)) missingFields.push('birthDate');
-  if (profile.gender !== '男' && profile.gender !== '女') missingFields.push('gender');
-
-  let timePrecision: ProfileReadiness['timePrecision'] = null;
-  if (profile.birthTimeUnknown !== true) {
-    if (isValidBirthTime(profile.birthTime)) {
-      timePrecision = 'minute';
-    } else {
-      const timeEmpty = profile.birthTime === undefined || profile.birthTime === null || profile.birthTime === '';
-      const hourIndex = profile.birthHourIndex;
-      if (timeEmpty && Number.isInteger(hourIndex) && Number(hourIndex) >= 0 && Number(hourIndex) <= 11) {
-        timePrecision = 'shichen';
-      }
-    }
-  }
-  if (!timePrecision) missingFields.push('birthTime');
-
-  return {
-    ready: missingFields.length === 0,
-    status: missingFields.length === 0 ? 'ready' : 'incomplete',
-    missingFields,
-    timePrecision,
-    locationAvailable: hasValidLocation(profile),
-  };
-}
 
 // POST /api/oracle/plan
 // 读取本人已存档案并规划流派；不排盘、不抽牌、不起卦、不调用 AI、不写入数据库。
@@ -137,6 +60,7 @@ router.post('/plan', (req, res) => {
     const plan = planRitual({
       question,
       hasBirthProfile: profileContext.ready,
+      availableArts: availableRitualArts(selectedProfile),
       maxStages: body.maxStages,
     });
 

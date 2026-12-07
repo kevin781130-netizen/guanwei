@@ -27,7 +27,7 @@ export function chartCalc(artId: string, inputs: any): unknown {
     }
     case 'ziwei': {
       const i = inputs || {};
-      return ziweiCalc({ ganzhi: i.ganzhi, month: i.month, day: i.day, hour: i.hour, time: i.time, location: i.location, gender: i.gender, birthYear: i.birthYear });
+      return ziweiCalc({ ganzhi: i.ganzhi, month: i.month, day: i.day, hour: i.hour, time: i.time, location: i.location, gender: i.gender, birthYear: i.birthYear, solarDate: i.solarDate });
     }
     case 'astrology': {
       const i = inputs || {};
@@ -41,7 +41,8 @@ export function chartCalc(artId: string, inputs: any): unknown {
       return meihuaCalc({ mode: i.mode || 'time', n1: i.n1, n2: i.n2, n3: i.n3, now: i.now ? new Date(i.now) : undefined });
     }
     case 'liuyao': {
-      const now = new Date();
+      const now = inputs?.datetime === undefined ? new Date() : new Date(inputs.datetime);
+      if (!Number.isFinite(now.getTime())) throw new Error('LiuyaoInput datetime invalid');
       return liuyaoCalc(undefined, { y: now.getFullYear(), m: now.getMonth() + 1, d: now.getDate() });
     }
     case 'liuren': {
