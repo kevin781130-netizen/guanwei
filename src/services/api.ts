@@ -409,6 +409,7 @@ export interface OracleRunRequest {
   requestId: string;
 }
 type OracleStageStatus = 'pending' | 'running' | 'completed' | 'failed';
+export interface OracleRecovery { kind: 'chart' | 'adaptive' | 'interpretation'; revision: string }
 export interface OracleRun {
   id: string;
   profileId: string;
@@ -418,6 +419,7 @@ export interface OracleRun {
   stages: { stage: import('@core/engine/ritualPlanner').RitualStage; status: OracleStageStatus; resultRaw: unknown; failureCode: string | null }[];
   canResume: boolean;
   blocked: boolean;
+  recovery?: OracleRecovery | null;
   aiInterpretation: { status: OracleStageStatus; report: OracleReport | null; failureCode: string | null };
 }
 
@@ -471,5 +473,6 @@ export const apiOracle = {
   run: (token: string, input: OracleRunRequest) => oracleRequest('/run', token, input),
   read: (token: string, id: string) => oracleRequest('/runs/' + encodeURIComponent(id), token),
   resume: (token: string, id: string) => oracleRequest('/runs/' + encodeURIComponent(id) + '/resume', token, {}),
+  recover: (token: string, id: string, recovery: OracleRecovery) => oracleRequest('/runs/' + encodeURIComponent(id) + '/recover', token, { ...recovery, confirm: true }),
   interpret: (token: string, id: string, retry = false) => oracleRequest('/runs/' + encodeURIComponent(id) + '/interpret', token, { retry }),
 };

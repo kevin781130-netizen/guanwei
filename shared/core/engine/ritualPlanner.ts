@@ -42,7 +42,7 @@ export interface RitualPlan {
   stages: RitualStage[];
   warnings: string[];
   /** Optional third-school decision, based on saved symbolic features, not predictive confidence. */
-  adaptiveDecision?: { action: 'append' | 'stop'; reason: string; signals: string[]; artId?: ChartArtId; source?: 'ai' | 'rules'; unresolved?: string; references?: { artId: ChartArtId; field: string; value: string }[] };
+  adaptiveDecision?: { action: 'append' | 'stop'; reason: string; signals: string[]; artId?: ChartArtId; source?: 'ai' | 'rules' | 'recovery'; unresolved?: string; references?: { artId: ChartArtId; field: string; value: string }[] };
 }
 
 const EVENT_ART_PREFERENCE: Record<QuestionDomain, readonly ChartArtId[]> = {

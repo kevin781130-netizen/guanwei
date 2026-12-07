@@ -159,4 +159,26 @@ describe('ORACLE TEMPLE frontend', () => {
     expect(screen.getAllByText('tarot · cards.0.name = 愚者').length).toBeGreaterThan(0);
   });
 
+
+  it('requires explicit confirmation to close an interrupted AI report and does not auto-retry', async () => {
+    const recovery = { kind: 'interpretation', revision: 'a'.repeat(64) };
+    const interrupted = { ...run('running'), recovery };
+    const closed = { ...run('failed'), recovery: null,
+      aiInterpretation: { status: 'failed', report: null, failureCode: 'AI_INTERRUPTED_UNKNOWN' } };
+    const fetchMock = vi.fn(async (url: string, _init?: RequestInit) => response(url.endsWith('/recover') ? closed : interrupted));
+    vi.stubGlobal('fetch', fetchMock);
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true);
+    try {
+      open('/oracle/r_test');
+      const button = await screen.findByRole('button', { name: '关闭未确认的 AI 解读' });
+      await waitFor(() => expect((button as HTMLButtonElement).disabled).toBe(false));
+      fireEvent.click(button);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      fireEvent.click(button);
+      await screen.findByRole('button', { name: '仅重试 AI 解读' });
+      expect(fetchMock.mock.calls.map(call => call[0].split('/oracle')[1])).toEqual(['/runs/r_test', '/runs/r_test/recover']);
+      expect(JSON.parse(String(fetchMock.mock.calls[1][1]?.body))).toEqual({ ...recovery, confirm: true });
+    } finally { confirm.mockRestore(); }
+  });
+
 });

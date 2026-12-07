@@ -272,4 +272,78 @@ describe('ORACLE TEMPLE persistent ritual store', () => {
     expect(store.getRitual('alice', run.id)?.stages).toHaveLength(3);
   });
 
+
+  it('closes an uncertain chart without re-drawing, preserving earlier committed results', () => {
+    const run = store.createRitual(args('recover-chart'));
+    const first = store.claimNextStage('alice', run.id)!;
+    store.completeStage('alice', first, { cards: ['original'] });
+    const second = store.claimNextStage('alice', run.id)!;
+    db.closeDb();
+    const saved = store.getRitual('alice', run.id)!;
+    const recovery = saved.recovery!;
+    expect(recovery.kind).toBe('chart');
+    expect(recovery.revision).toMatch(/^[a-f0-9]{64}$/);
+    expect(recovery.revision).not.toBe(second.token);
+    expect(store.recoverRitual('bob', run.id, recovery)).toBeNull();
+    expect(() => store.recoverRitual('alice', run.id, { ...recovery, revision: 'stale' })).toThrow('RITUAL_RECOVERY_CONFLICT');
+    const closed = store.recoverRitual('alice', run.id, recovery)!;
+    expect(closed.status).toBe('failed');
+    expect(closed.recovery).toBeUndefined();
+    expect(closed.stages[0].resultRaw).toEqual({ cards: ['original'] });
+    expect(closed.stages[1]).toMatchObject({ status: 'failed', failureCode: 'CHART_INTERRUPTED_UNKNOWN', resultRaw: null });
+    expect(store.completeStage('alice', second, { late: true })).toBe(false);
+    const calc = vi.fn(() => ({ redraw: true }));
+    expect(store.executeStoredRitual('alice', run.id, calc)?.status).toBe('failed');
+    expect(calc).not.toHaveBeenCalled();
+    expect(() => store.recoverRitual('alice', run.id, recovery)).toThrow('RITUAL_RECOVERY_CONFLICT');
+  });
+
+  it('closes interrupted adaptive reasoning using only the saved two schools', () => {
+    const run = reasoningRun('recover-adaptive');
+    store.executeStoredRitual('alice', run.id, mixed);
+    const claim = store.claimAdaptiveReasoning('alice', run.id)!;
+    db.closeDb();
+    const before = store.getRitual('alice', run.id)!;
+    expect(before.recovery?.kind).toBe('adaptive');
+    const closed = store.recoverRitual('alice', run.id, before.recovery!)!;
+    expect(closed.status).toBe('completed');
+    expect(closed.plan.adaptiveDecision).toMatchObject({ source: 'recovery', action: 'stop' });
+    expect(closed.stages).toEqual(before.stages);
+    expect(store.completeAdaptiveReasoning('alice', claim)).toBe(false);
+    expect(store.claimAdaptiveReasoning('alice', run.id)).toBeNull();
+    expect(closed.aiInterpretation.status).toBe('pending');
+  });
+
+  it('fences an interrupted report claim and requires an explicit new attempt', () => {
+    const run = store.createRitual(args('recover-report'));
+    store.executeStoredRitual('alice', run.id, mixed);
+    const claim = store.claimRitualInterpretation('alice', run.id)!;
+    expect(store.ownsInterpretationClaim('alice', claim)).toBe(true);
+    db.closeDb();
+    const saved = store.getRitual('alice', run.id)!;
+    const recovery = saved.recovery!;
+    expect(recovery.kind).toBe('interpretation');
+    const closed = store.recoverRitual('alice', run.id, recovery)!;
+    expect(closed.stages).toEqual(saved.stages);
+    expect(closed.aiInterpretation).toEqual({ status: 'failed', report: null, failureCode: 'AI_INTERRUPTED_UNKNOWN' });
+    expect(store.ownsInterpretationClaim('alice', claim)).toBe(false);
+    expect(store.completeRitualInterpretation('alice', claim, { late: true })).toBe(false);
+    expect(store.claimRitualInterpretation('alice', run.id)).toBeNull();
+    const retry = store.claimRitualInterpretation('alice', run.id, true)!;
+    expect(retry.token).not.toBe(claim.token);
+    expect(() => store.recoverRitual('alice', run.id, recovery)).toThrow('RITUAL_RECOVERY_CONFLICT');
+    expect(store.ownsInterpretationClaim('alice', retry)).toBe(true);
+    expect(store.ownsInterpretationClaim('bob', retry)).toBe(false);
+    expect(store.failRitualInterpretation('alice', claim, 'AI_FAILED')).toBe(false);
+    expect(store.completeRitualInterpretation('alice', retry, { newReport: true })).toBe(true);
+  });
+
+  it('does not recover a completed or unclaimed ritual', () => {
+    const run = store.createRitual(args('recover-not-running'));
+    const fake = { kind: 'chart' as const, revision: '0'.repeat(64) };
+    expect(() => store.recoverRitual('alice', run.id, fake)).toThrow('RITUAL_RECOVERY_CONFLICT');
+    store.executeStoredRitual('alice', run.id, mixed);
+    expect(() => store.recoverRitual('alice', run.id, fake)).toThrow('RITUAL_RECOVERY_CONFLICT');
+  });
+
 });

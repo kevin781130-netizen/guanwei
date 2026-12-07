@@ -6,7 +6,7 @@ import { prepareAdaptiveRitual } from '../services/ritualAdaptive.js';
 import {
   createRitual, executeStoredRitual, getRitual, getRitualByRequest, listRituals,
   claimRitualInterpretation, completeRitualInterpretation, failRitualInterpretation,
-  claimAdaptiveReasoning, completeAdaptiveReasoning,
+  claimAdaptiveReasoning, completeAdaptiveReasoning, recoverRitual, ownsInterpretationClaim,
   type StoredRitual,
 } from '../services/ritualStore.js';
 import { activeProvider, chatOnce } from '../services/llmProvider.js';
@@ -72,6 +72,7 @@ function publicRitual(run: StoredRitual) {
     stages: run.stages.map(({ stage, status, resultRaw, failureCode }) => ({ stage, status, resultRaw, failureCode })),
     canResume: run.status === 'pending',
     blocked: run.status === 'running',
+    recovery: run.recovery || null,
     aiInterpretation: {
       status: run.aiInterpretation.status,
       report: run.aiInterpretation.report,
@@ -83,12 +84,16 @@ function publicRitual(run: StoredRitual) {
 function replyRun(res: Response, run: StoredRitual | null) {
   if (!run) return res.status(404).json({ error: 'RITUAL_NOT_FOUND' });
   // 200 表示取得仪式状态，不代表排盘一定成功；前端必须检查 ritual.status。
+  res.set('Cache-Control', 'no-store');
   return res.json({ ok: true, ritual: publicRitual(run) });
 }
 
 function failRequest(res: Response, error: unknown) {
   if (error instanceof Error && error.message === 'RITUAL_REQUEST_CONFLICT') {
     return res.status(409).json({ error: 'RITUAL_REQUEST_CONFLICT', message: '同一请求编号不能用于不同问题、档案或阶段预算。' });
+  }
+  if (error instanceof Error && error.message === 'RITUAL_RECOVERY_CONFLICT') {
+    return res.status(409).json({ error: 'RITUAL_RECOVERY_CONFLICT', message: '当前认领状态已改变，请重新查询。' });
   }
   // 不记录或返回个人资料、原始输入或堆栈。
   console.error('[oracle] ritual operation failed');
@@ -124,7 +129,7 @@ async function executeWithReasoning(username: string, id: string) {
   if (!claim) return getRitual(username, id);
   let decision: NonNullable<typeof base.plan.adaptiveDecision> | undefined;
   try {
-    if (activeProvider()) decision = parseAdaptiveDecision(await chatOnce(buildAdaptiveMessages(claim)), claim);
+    if (activeProvider()) decision = parseAdaptiveDecision(await chatOnce(buildAdaptiveMessages(claim), { retry: false }), claim);
   } catch {
     // Model errors or invalid evidence fall back to deterministic rules, without re-drawing.
   }
@@ -200,7 +205,10 @@ router.post('/runs/:id/interpret', async (req, res) => {
   try {
     const run = getRitual(auth.username, req.params.id);
     if (!run) throw new Error('RITUAL_NOT_FOUND');
-    const report = await generateVerifiedRitualReport(run, messages => chatOnce(messages, { retry: false }));
+    const report = await generateVerifiedRitualReport(run, messages => {
+      if (!ownsInterpretationClaim(auth.username, claim)) throw new Error('RITUAL_AI_CLAIM_LOST');
+      return chatOnce(messages, { retry: false });
+    });
     if (!completeRitualInterpretation(auth.username, claim, report)) {
       throw new Error('RITUAL_AI_CLAIM_LOST');
     }
@@ -248,6 +256,19 @@ router.post('/runs/:id/resume', async (req, res) => {
   const auth = requireAuth(req, res);
   if (!auth) return;
   try { return replyRun(res, await executeWithReasoning(auth.username, req.params.id)); }
+  catch (error) { return failRequest(res, error); }
+});
+
+// POST /api/oracle/runs/:id/recover: explicit cancellation, no chart/LLM execution.
+router.post('/runs/:id/recover', (req, res) => {
+  const auth = requireAuth(req, res);
+  if (!auth) return;
+  const body = req.body;
+  if (body?.confirm !== true || !['chart', 'adaptive', 'interpretation'].includes(body.kind)
+    || typeof body.revision !== 'string' || !/^[a-f0-9]{64}$/.test(body.revision)) {
+    return res.status(400).json({ error: 'BAD_RECOVERY_CONFIRMATION', message: '请确认关闭当前认领并提交最新状态版本。' });
+  }
+  try { return replyRun(res, recoverRitual(auth.username, req.params.id, { kind: body.kind, revision: body.revision })); }
   catch (error) { return failRequest(res, error); }
 });
 

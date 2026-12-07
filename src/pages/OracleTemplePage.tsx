@@ -137,14 +137,17 @@ function OracleDetail({ id, token }: { id: string; token: string }) {
     return () => { alive = false; active.current = false; };
   }, [id, token, navigate]);
 
-  async function operate(action: 'read' | 'resume' | 'interpret' | 'retry') {
+  async function operate(action: 'read' | 'resume' | 'interpret' | 'retry' | 'recover') {
     if (lock.current || busy) return;
+    const recovery = run?.recovery;
+    if (action === 'recover' && (!recovery || !window.confirm('确认关闭当前未确认任务？可能仍有请求在执行或已计费，迟到的结果将被丢弃。已保存盘面保留，不会重新起占或自动调用 AI。'))) return;
     lock.current = true;
     setBusy(true);
     setError('');
     try {
       let result = action === 'read' ? await apiOracle.read(token, id)
         : action === 'resume' ? await apiOracle.resume(token, id)
+        : action === 'recover' ? await apiOracle.recover(token, id, recovery!)
         : await apiOracle.interpret(token, id, action === 'retry');
       if (active.current) setRun(result);
       // 只在用户明确续跑后自动解读；查询历史不会消耗模型额度。
@@ -173,7 +176,7 @@ function OracleDetail({ id, token }: { id: string; token: string }) {
         <p className="oracle-muted">仪式编号：{run.id}</p>
         <p className="oracle-muted">可收藏此页地址，稍后以同一账号重新查看。</p>
         {run.plan.warnings.map((warning, i) => <p key={i}>{warning}</p>)}
-        {run.plan.adaptiveDecision && <p className="oracle-muted">追加决策（{run.plan.adaptiveDecision.source === 'ai' ? 'AI 象意分析' : '规则'}）：{run.plan.adaptiveDecision.reason}</p>}
+        {run.plan.adaptiveDecision && <p className="oracle-muted">追加决策（{run.plan.adaptiveDecision.source === 'ai' ? 'AI 象意分析' : run.plan.adaptiveDecision.source === 'recovery' ? '中断恢复' : '规则'}）：{run.plan.adaptiveDecision.reason}</p>}
         {animate && <><p className="oracle-muted">以下依序揭示已保存的盘面，不代表实时排盘进度。</p><button className="oracle-button secondary" onClick={() => setAnimate(false)}>跳过揭示动画</button></>}
         <ol className={animate ? 'oracle-stages oracle-revealing' : 'oracle-stages'}>{run.stages.map((item, index) => <li key={item.stage.artId} className={item.status === 'completed' ? 'oracle-stage-complete' : undefined} style={{ animationDelay: animate ? (index * 750) + 'ms' : undefined }}>
           <div><strong>{item.stage.artName}</strong><span>{roleLabel[item.stage.role]} · {statusLabel[item.status]}</span></div>
@@ -183,7 +186,8 @@ function OracleDetail({ id, token }: { id: string; token: string }) {
           {item.status === 'completed' && item.resultRaw != null && <details><summary>查看已保存的原始盘面</summary><pre>{JSON.stringify(item.resultRaw, null, 2)}</pre></details>}
         </li>)}</ol>
         {run.canResume && <button className="oracle-button" disabled={busy} onClick={() => void operate('resume')}>续跑未开始阶段</button>}
-        {run.blocked && <p role="status">有阶段已认领但未确认结果，系统不会自动重抽。请查询原记录；若持续阻塞，需人工处理。</p>}
+        {run.blocked && <p role="status">有阶段已认领但未确认结果，系统不会自动重抽。请先查询原记录，必要时明确关闭当前任务。</p>}
+        {run.recovery && run.recovery.kind !== 'interpretation' && <button className="oracle-button secondary" disabled={busy} onClick={() => void operate('recover')}>{run.recovery.kind === 'chart' ? '关闭未确认的起占' : '关闭追加分析，保留两术'}</button>}
         {run.status === 'failed' && <p>本次起占失败，已完成的盘面仍保留，不会重抽。</p>}
       </section>
       {run.status === 'completed' && <section className="oracle-panel">
@@ -191,7 +195,9 @@ function OracleDetail({ id, token }: { id: string; token: string }) {
         <p>状态：{statusLabel[run.aiInterpretation.status]}</p>
         {run.aiInterpretation.status === 'pending' && <button className="oracle-button" disabled={busy} onClick={() => void operate('interpret')}>生成统合报告</button>}
         {run.aiInterpretation.status === 'failed' && <><p>原始盘面已保留。{run.aiInterpretation.failureCode}</p><button className="oracle-button" disabled={busy} onClick={() => void operate('retry')}>仅重试 AI 解读</button></>}
-        {run.aiInterpretation.status === 'running' && <p>解读已认领，请查询状态；不会自动再次调用模型。若持续阻塞，需人工处理。</p>}
+        {run.aiInterpretation.status === 'running' && <p>解读已认领，请查询状态；不会自动再次调用模型。</p>}
+        {run.recovery?.kind === 'interpretation' && <button className="oracle-button secondary" disabled={busy} onClick={() => void operate('recover')}>关闭未确认的 AI 解读</button>}
+        {run.aiInterpretation.failureCode === 'AI_INTERRUPTED_UNKNOWN' && <p>旧请求可能已计费。只有明确选择重试才会开始新一轮 AI 预算。</p>}
         {run.aiInterpretation.status === 'completed' && run.aiInterpretation.report && <div className={animate ? 'oracle-report-reveal' : undefined} style={{ animationDelay: animate ? (run.stages.length * 750) + 'ms' : undefined }}><OracleReportView report={run.aiInterpretation.report} /></div>}
       </section>}
     </>}

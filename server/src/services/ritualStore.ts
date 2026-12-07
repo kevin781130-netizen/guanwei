@@ -1,5 +1,5 @@
 // ORACLE TEMPLE: 同一 SQLite 库、原子认领、一次起占；未确认的 running 绝不自动重试。
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { getDb, withTx } from './db.js';
 import { chooseAdaptiveStage, type AdaptiveCandidate } from './ritualAdaptive.js';
 import type { RitualPlan, RitualStage } from '../../../shared/core/engine/ritualPlanner.js';
@@ -20,6 +20,7 @@ export interface StoredStage {
   resultRaw: unknown | null;
   failureCode: string | null;
 }
+export interface RitualRecovery { kind: 'chart' | 'adaptive' | 'interpretation'; revision: string }
 export interface StoredRitual {
   id: string;
   profileId: string;
@@ -28,6 +29,7 @@ export interface StoredRitual {
   status: RitualStatus;
   stages: StoredStage[];
   aiInterpretation: StoredAIInterpretation;
+  recovery?: RitualRecovery;
 }
 export interface CreateRitualArgs {
   username: string; // 必须来自已鉴权服务端上下文
@@ -43,10 +45,11 @@ interface RunRow {
   id: string; profile_id: string; ritual_at: string; plan_json: string;
   ai_status: RitualAIStatus; ai_report_json: string | null; ai_failure_code: string | null;
   adaptive_mode: string; adaptive_reserve_json: string | null; adaptive_claim_token: string | null;
+  ai_claim_token: string | null;
 }
 interface StageRow {
   stage_json: string; inputs_json: string; status: StageStatus;
-  result_json: string | null; failure_code: string | null;
+  result_json: string | null; failure_code: string | null; claim_token: string | null;
 }
 export interface StageClaim {
   ritualId: string;
@@ -55,11 +58,16 @@ export interface StageClaim {
   token: string; // 仅供内部执行器，不放入 HTTP 响应
 }
 
+// Public revision is a digest, not the internal claim token. A stale UI cannot cancel a later claim.
+function recoveryRevision(id: string, kind: RitualRecovery['kind'], token: string | null): RitualRecovery {
+  return { kind, revision: createHash('sha256').update(JSON.stringify([id, kind, token])).digest('hex') };
+}
+
 function readOwned(username: string, id: string): StoredRitual | null {
   const d = getDb();
-  const run = d.prepare('SELECT id, profile_id, ritual_at, plan_json, ai_status, ai_report_json, ai_failure_code, adaptive_mode, adaptive_reserve_json, adaptive_claim_token FROM ritual_runs WHERE id = ? AND username = ?').get(id, username) as unknown as RunRow | undefined;
+  const run = d.prepare('SELECT id, profile_id, ritual_at, plan_json, ai_status, ai_report_json, ai_failure_code, adaptive_mode, adaptive_reserve_json, adaptive_claim_token, ai_claim_token FROM ritual_runs WHERE id = ? AND username = ?').get(id, username) as unknown as RunRow | undefined;
   if (!run) return null;
-  const rows = d.prepare('SELECT stage_json, inputs_json, status, result_json, failure_code FROM ritual_stages WHERE ritual_id = ? ORDER BY priority').all(id) as unknown as StageRow[];
+  const rows = d.prepare('SELECT stage_json, inputs_json, status, result_json, failure_code, claim_token FROM ritual_stages WHERE ritual_id = ? ORDER BY priority').all(id) as unknown as StageRow[];
   const stages: StoredStage[] = rows.map(row => ({
     stage: JSON.parse(row.stage_json), inputs: JSON.parse(row.inputs_json), status: row.status,
     resultRaw: row.result_json === null ? null : JSON.parse(row.result_json), failureCode: row.failure_code,
@@ -69,8 +77,13 @@ function readOwned(username: string, id: string): StoredRitual | null {
     : stages.some(s => s.status === 'running') ? 'running'
     : stages.some(s => s.status === 'pending') ? 'pending'
     : run.adaptive_mode === 'ai' && run.adaptive_reserve_json ? (run.adaptive_claim_token ? 'running' : 'pending') : 'completed';
+  const running = rows.find(row => row.status === 'running');
+  const recovery = status === 'running' && running ? recoveryRevision(id, 'chart', running.claim_token)
+    : status === 'running' && run.adaptive_claim_token ? recoveryRevision(id, 'adaptive', run.adaptive_claim_token)
+    : status === 'completed' && run.ai_status === 'running' ? recoveryRevision(id, 'interpretation', run.ai_claim_token) : undefined;
   return {
     id: run.id, profileId: run.profile_id, ritualAt: run.ritual_at,
+    ...(recovery ? { recovery } : {}),
     plan: JSON.parse(run.plan_json), status, stages,
     aiInterpretation: {
       status: run.ai_status || 'pending',
@@ -364,4 +377,49 @@ export function completeAdaptiveReasoning(username: string, claim: AdaptiveClaim
     commitAdaptiveDecision(username, run, selected ? { ...selected, stage: { ...selected.stage, reason: decision.reason } } : null, decision);
     return true;
   });
+}
+
+
+/**
+ * Explicit owner cancellation of an uncertain claim, not a timeout or proof of a crashed worker.
+ * Does not call charts or AI. All prior claim tokens are fenced by the same transaction.
+ * An in-flight external call may already have been billed; its late result cannot be committed.
+ */
+export function recoverRitual(username: string, id: string, expected: RitualRecovery): StoredRitual | null {
+  return withTx(() => {
+    const run = readOwned(username, id);
+    if (!run) return null;
+    if (!run.recovery || run.recovery.kind !== expected.kind || run.recovery.revision !== expected.revision) {
+      throw new Error('RITUAL_RECOVERY_CONFLICT');
+    }
+    const d = getDb();
+    const now = Date.now();
+    if (expected.kind === 'chart') {
+      // An uncommitted random chart cannot be reconstructed. Never set it back to pending.
+      const changed = d.prepare("UPDATE ritual_stages SET status='failed', claim_token=NULL, failure_code='CHART_INTERRUPTED_UNKNOWN', updated_at=? WHERE ritual_id=? AND status='running' AND result_json IS NULL")
+        .run(now, id);
+      if (Number(changed.changes) !== 1) throw new Error('RITUAL_RECOVERY_CONFLICT');
+      // The interrupted stage terminates this ritual; remove unused reserves (not existing snapshots).
+      d.prepare('UPDATE ritual_runs SET adaptive_reserve_json=NULL, adaptive_claim_token=NULL WHERE id=? AND username=?').run(id, username);
+    } else if (expected.kind === 'adaptive') {
+      if (run.stages.length !== 2 || run.stages.some(stage => stage.status !== 'completed')) throw new Error('RITUAL_RECOVERY_CONFLICT');
+      // Finish with the two confirmed snapshots. No further draw or model call is made here.
+      commitAdaptiveDecision(username, run, null, {
+        action: 'stop', source: 'recovery', signals: [],
+        reason: '用户关闭了未确认的追加分析；保留两术已保存盘面，不执行第三术。',
+      });
+    } else {
+      // Allow a separate explicit AI retry, never an automatic replay.
+      const changed = d.prepare("UPDATE ritual_runs SET ai_status='failed', ai_claim_token=NULL, ai_failure_code='AI_INTERRUPTED_UNKNOWN', ai_updated_at=? WHERE id=? AND username=? AND ai_status='running' AND ai_report_json IS NULL")
+        .run(now, id, username);
+      if (Number(changed.changes) !== 1) throw new Error('RITUAL_RECOVERY_CONFLICT');
+    }
+    return readOwned(username, id);
+  });
+}
+
+/** Guard each new synthesis request after cancellation. This cannot recall an already sent HTTP request. */
+export function ownsInterpretationClaim(username: string, claim: RitualInterpretationClaim): boolean {
+  return !!getDb().prepare("SELECT 1 FROM ritual_runs WHERE id=? AND username=? AND ai_status='running' AND ai_claim_token=?")
+    .get(claim.ritualId, username, claim.token);
 }

@@ -487,4 +487,26 @@ describe('ORACLE TEMPLE execution API', () => {
     expect((await saved.json()).ritual.stages[0].resultRaw).toEqual(firstResult);
   });
 
+
+  it('requires owner confirmation and matching recovery revision before closing an uncertain claim', async () => {
+    const path = url + '/runs/r_test_blocked';
+    const read = await fetch(path, { headers: headers(ownerToken) });
+    const { ritual } = await read.json();
+    expect(ritual.recovery.kind).toBe('chart');
+    expect(JSON.stringify(ritual.recovery)).not.toContain('internal-claim');
+    const body = { ...ritual.recovery, confirm: true };
+    expect((await post(path + '/recover', body)).status).toBe(401);
+    expect((await post(path + '/recover', body, headers(outsiderToken))).status).toBe(404);
+    expect((await post(path + '/recover', { ...body, confirm: false }, headers(ownerToken))).status).toBe(400);
+    expect((await post(path + '/recover', { ...body, revision: '0'.repeat(64) }, headers(ownerToken))).status).toBe(409);
+    const res = await post(path + '/recover', body, headers(ownerToken));
+    expect(res.status).toBe(200);
+    const closed = (await res.json()).ritual;
+    expect(closed).toMatchObject({ status: 'failed', blocked: false, canResume: false, recovery: null });
+    expect(closed.stages[0]).toMatchObject({ status: 'failed', resultRaw: null, failureCode: 'CHART_INTERRUPTED_UNKNOWN' });
+    expect((await post(path + '/recover', body, headers(ownerToken))).status).toBe(409);
+    const resumed = await post(path + '/resume', {}, headers(ownerToken));
+    expect((await resumed.json()).ritual.stages[0].resultRaw).toBeNull();
+  });
+
 });
