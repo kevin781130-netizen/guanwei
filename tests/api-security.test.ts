@@ -470,4 +470,21 @@ describe('ORACLE TEMPLE execution API', () => {
     expect((await post(path, {}, headers(outsiderToken))).status).toBe(404);
   });
 
+
+  it('lists only authenticated owner history without chart snapshots or model calls', async () => {
+    expect((await fetch(url + '/runs')).status).toBe(401);
+    expect((await fetch(url + '/runs?page=0', { headers: headers(ownerToken) })).status).toBe(400);
+    const outsider = await fetch(url + '/runs?username=' + encodeURIComponent(ownerName), { headers: headers(outsiderToken) });
+    expect(outsider.status).toBe(200);
+    expect((await outsider.json()).items).toEqual([]);
+    const own = await fetch(url + '/runs', { headers: headers(ownerToken) });
+    expect(own.status).toBe(200);
+    expect(own.headers.get('cache-control')).toBe('no-store');
+    const list = await own.json();
+    expect(list.items.find((item: any) => item.id === ritualId)).toMatchObject({ status: 'completed', aiStatus: 'pending' });
+    expect(JSON.stringify(list)).not.toMatch(/resultRaw|inputs_json|claim_token|ai_report_json/);
+    const saved = await fetch(url + '/runs/' + ritualId, { headers: headers(ownerToken) });
+    expect((await saved.json()).ritual.stages[0].resultRaw).toEqual(firstResult);
+  });
+
 });

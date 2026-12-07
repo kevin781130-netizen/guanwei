@@ -245,3 +245,29 @@ export function failRitualInterpretation(
     return Number(changed.changes) === 1;
   });
 }
+
+
+/** 本人仪式目录：只读取摘要，不加载原始盘面、出生输入或报告正文。 */
+export function listRituals(username: string, page = 1) {
+  if (!Number.isInteger(page) || page < 1 || page > 10000) throw new Error('RITUAL_BAD_PAGE');
+  const size = 20;
+  const rows = getDb().prepare(
+    "SELECT r.id, r.profile_id, r.ritual_at, r.plan_json, r.ai_status, " +
+    "CASE WHEN EXISTS (SELECT 1 FROM ritual_stages s WHERE s.ritual_id=r.id AND s.status='failed') THEN 'failed' " +
+    "WHEN EXISTS (SELECT 1 FROM ritual_stages s WHERE s.ritual_id=r.id AND s.status='running') THEN 'running' " +
+    "WHEN EXISTS (SELECT 1 FROM ritual_stages s WHERE s.ritual_id=r.id AND s.status='pending') THEN 'pending' " +
+    "WHEN EXISTS (SELECT 1 FROM ritual_stages s WHERE s.ritual_id=r.id) THEN 'completed' ELSE 'no_stages' END AS status " +
+    "FROM ritual_runs r WHERE r.username=? ORDER BY r.created_at DESC, r.id DESC LIMIT ? OFFSET ?"
+  ).all(username, size + 1, (page - 1) * size) as unknown as {
+    id: string; profile_id: string; ritual_at: string; plan_json: string; ai_status: RitualAIStatus; status: RitualStatus;
+  }[];
+  return {
+    page,
+    hasMore: page < 10000 && rows.length > size,
+    items: rows.slice(0, size).map(row => {
+      const plan: RitualPlan = JSON.parse(row.plan_json);
+      return { id: row.id, profileId: row.profile_id, ritualAt: row.ritual_at, question: plan.question,
+        schools: plan.stages.map(stage => stage.artName), status: row.status, aiStatus: row.ai_status };
+    }),
+  };
+}

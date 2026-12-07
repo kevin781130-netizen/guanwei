@@ -3,6 +3,8 @@ import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { currentUser, sessionToken, type User } from '@/utils/userStore';
 import { apiOracle, OracleApiError, type OracleRun, type OracleRunRequest } from '@/services/api';
 import OracleReportView from '@/components/OracleReportView';
+import OracleHistory from '@/components/OracleHistory';
+import OracleStageReveal from '@/components/OracleStageReveal';
 import './oracle.css';
 
 const statusLabel = { pending: '尚未执行', running: '处理中／等待确认', completed: '已完成', failed: '失败', no_stages: '无适配术数' };
@@ -36,7 +38,8 @@ export default function OracleTemplePage() {
   // 切换账号或仪式时丢弃当前视图状态，防止旧报告串入新账号。
   return <section className="oracle-temple"><div className="oracle-shell">
     <header className="oracle-heading"><span aria-hidden="true">✦</span><p>ORACLE TEMPLE · 九术合参</p><h1>神谕之殿</h1></header>
-    {id ? <OracleDetail key={user.username + ':' + id} id={id} token={token} /> : <OracleStart key={user.username} user={user} token={token} />}
+    <div className="oracle-actions oracle-directory"><Link to="/oracle">开启新仪式</Link><Link to="/oracle/history">仪式典藏</Link></div>
+    {id === 'history' ? <OracleHistory key={user.username + ':' + token} token={token} /> : id ? <OracleDetail key={user.username + ':' + id} id={id} token={token} /> : <OracleStart key={user.username} user={user} token={token} />}
   </div></section>;
 }
 
@@ -101,6 +104,8 @@ function OracleDetail({ id, token }: { id: string; token: string }) {
   const active = useRef(true);
   const lock = useRef(false);
   const auto = useRef(location.state?.autoInterpret === true);
+  const [animate, setAnimate] = useState(location.state?.autoInterpret === true);
+  const navigate = useNavigate();
 
   useEffect(() => {
     let alive = true;
@@ -115,6 +120,7 @@ function OracleDetail({ id, token }: { id: string; token: string }) {
         setRun(saved);
         if (auto.current && saved.status === 'completed' && saved.aiInterpretation.status === 'pending') {
           auto.current = false;
+          navigate('/oracle/' + encodeURIComponent(id), { replace: true, state: null });
           try {
             const interpreted = await apiOracle.interpret(token, id);
             if (alive) setRun(interpreted);
@@ -129,7 +135,7 @@ function OracleDetail({ id, token }: { id: string; token: string }) {
     }
     void load();
     return () => { alive = false; active.current = false; };
-  }, [id, token]);
+  }, [id, token, navigate]);
 
   async function operate(action: 'read' | 'resume' | 'interpret' | 'retry') {
     if (lock.current || busy) return;
@@ -167,10 +173,12 @@ function OracleDetail({ id, token }: { id: string; token: string }) {
         <p className="oracle-muted">仪式编号：{run.id}</p>
         <p className="oracle-muted">可收藏此页地址，稍后以同一账号重新查看。</p>
         {run.plan.warnings.map((warning, i) => <p key={i}>{warning}</p>)}
-        <ol className="oracle-stages">{run.stages.map(item => <li key={item.stage.artId}>
+        {animate && <><p className="oracle-muted">以下依序揭示已保存的盘面，不代表实时排盘进度。</p><button className="oracle-button secondary" onClick={() => setAnimate(false)}>跳过揭示动画</button></>}
+        <ol className={animate ? 'oracle-stages oracle-revealing' : 'oracle-stages'}>{run.stages.map((item, index) => <li key={item.stage.artId} className={item.status === 'completed' ? 'oracle-stage-complete' : undefined} style={{ animationDelay: animate ? (index * 750) + 'ms' : undefined }}>
           <div><strong>{item.stage.artName}</strong><span>{roleLabel[item.stage.role]} · {statusLabel[item.status]}</span></div>
           <p>{item.stage.reason}</p>
           {item.failureCode && <p>阶段错误：{item.failureCode}</p>}
+          {item.status === 'completed' && item.resultRaw != null && <OracleStageReveal item={item} animate={animate} stageIndex={index} />}
           {item.status === 'completed' && item.resultRaw != null && <details><summary>查看已保存的原始盘面</summary><pre>{JSON.stringify(item.resultRaw, null, 2)}</pre></details>}
         </li>)}</ol>
         {run.canResume && <button className="oracle-button" disabled={busy} onClick={() => void operate('resume')}>续跑未开始阶段</button>}
@@ -183,7 +191,7 @@ function OracleDetail({ id, token }: { id: string; token: string }) {
         {run.aiInterpretation.status === 'pending' && <button className="oracle-button" disabled={busy} onClick={() => void operate('interpret')}>生成统合报告</button>}
         {run.aiInterpretation.status === 'failed' && <><p>原始盘面已保留。{run.aiInterpretation.failureCode}</p><button className="oracle-button" disabled={busy} onClick={() => void operate('retry')}>仅重试 AI 解读</button></>}
         {run.aiInterpretation.status === 'running' && <p>解读已认领，请查询状态；不会自动再次调用模型。若持续阻塞，需人工处理。</p>}
-        {run.aiInterpretation.status === 'completed' && run.aiInterpretation.report && <OracleReportView report={run.aiInterpretation.report} />}
+        {run.aiInterpretation.status === 'completed' && run.aiInterpretation.report && <div className={animate ? 'oracle-report-reveal' : undefined} style={{ animationDelay: animate ? (run.stages.length * 750) + 'ms' : undefined }}><OracleReportView report={run.aiInterpretation.report} /></div>}
       </section>}
     </>}
   </>;

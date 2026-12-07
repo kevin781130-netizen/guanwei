@@ -27,3 +27,24 @@
 .oracle-temple pre{max-height:280px;overflow:auto;white-space:pre-wrap;font-size:.8rem;background:#15101f;padding:10px}
 .oracle-report ul{padding-left:1.4rem;list-style:disc}.oracle-report li{margin:.4rem 0}
 .oracle-overview{border-bottom:1px solid #816544;padding-bottom:16px}
+
+
+.oracle-directory{justify-content:center;gap:2rem}
+.oracle-history-list{list-style:none;padding:0;margin:1rem 0}
+.oracle-history-list li{border-bottom:1px solid #816544;padding:14px 0}
+.oracle-history-list a{color:#f3d59c;text-decoration:underline;font-size:1.1rem}
+.oracle-stage-symbol{display:grid;place-items:center;min-height:90px;color:#e9ca92;font-size:2.3rem;text-align:center}
+.oracle-stage-symbol small{display:block;font-size:.85rem;color:#c5b8ce}
+.oracle-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(96px,1fr));gap:12px;margin:12px 0}
+.oracle-card{position:relative;min-height:140px;border:1px solid #d0a96a;border-radius:10px;background:linear-gradient(150deg,#39284b,#1c1528);padding:12px 6px;text-align:center;overflow:hidden}
+.oracle-card strong,.oracle-card small{display:block;color:#f5ecd9}
+.oracle-card-glyph{display:block;font-size:2rem;color:#e7c58c}
+.oracle-card.is-reversed .oracle-card-glyph{transform:rotate(180deg)}
+.oracle-revealing .oracle-stage-complete{animation:oracle-stage-in .65s both}
+.oracle-card.oracle-flip{animation:oracle-card-turn .65s both}
+.oracle-report-reveal{animation:oracle-stage-in .85s both}
+@keyframes oracle-stage-in{from{opacity:0;transform:translateY(12px)}to{opacity:1;transform:translateY(0)}}
+@keyframes oracle-card-turn{from{opacity:0;transform:perspective(600px) rotateY(90deg)}to{opacity:1;transform:perspective(600px) rotateY(0)}}
+@media(prefers-reduced-motion:reduce){.oracle-revealing .oracle-stage-complete,.oracle-card.oracle-flip,.oracle-report-reveal{animation:none!important}}
+
+.oracle-stages>li>.oracle-cards,.oracle-stages>li>.oracle-stage-symbol{display:grid}

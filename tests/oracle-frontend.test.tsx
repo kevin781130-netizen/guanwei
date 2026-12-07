@@ -20,7 +20,7 @@ const report = {
 function run(aiStatus = 'pending') {
   return { id: 'r_test', profileId: 'main', ritualAt: '2026-12-07T00:00:00Z', status: 'completed',
     plan: { question: '我的方向是什么？', domainLabel: '综合', stages: [stage], warnings: [] },
-    stages: [{ stage, status: 'completed', resultRaw: { cards: ['original'] }, failureCode: null }],
+    stages: [{ stage, status: 'completed', resultRaw: { cards: [{ name: '愚者', reversed: false }, { name: '月亮', reversed: true }] }, failureCode: null }],
     blocked: false, canResume: false,
     aiInterpretation: { status: aiStatus, report: aiStatus === 'completed' ? report : null, failureCode: aiStatus === 'failed' ? 'AI_FAILED' : null },
   };
@@ -112,4 +112,31 @@ describe('ORACLE TEMPLE frontend', () => {
     expect(screen.getByRole('link', { name: '入馆 / 档案' })).toBeTruthy();
     expect(fetchMock).not.toHaveBeenCalled();
   });
+
+  it('reveals only saved tarot card names and orientations', async () => {
+    const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) => response(run('completed')));
+    vi.stubGlobal('fetch', fetchMock);
+    open('/oracle/r_test');
+    await screen.findByText('愚者');
+    expect(screen.getByText('月亮')).toBeTruthy();
+    expect(screen.getByText('正位')).toBeTruthy();
+    expect(screen.getByText('逆位')).toBeTruthy();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('lists history and opens a saved report using GET only', async () => {
+    const fetchMock = vi.fn(async (url: string, _init?: RequestInit) => {
+      if (url.includes('/runs?page=')) return new Response(JSON.stringify({ ok: true, page: 1, hasMore: false, items: [{
+        id: 'r_test', question: '历史提问', profileId: 'main', ritualAt: '2026-12-07T00:00:00Z',
+        schools: ['塔罗'], status: 'completed', aiStatus: 'completed',
+      }] }), { status: 200 });
+      return response(run('completed'));
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    open('/oracle/history');
+    fireEvent.click(await screen.findByRole('link', { name: '历史提问' }));
+    await screen.findByText('测试神谕报告');
+    expect(fetchMock.mock.calls.map(call => call[1]?.method)).toEqual(['GET', 'GET']);
+  });
+
 });

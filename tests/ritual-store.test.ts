@@ -147,4 +147,32 @@ describe('ORACLE TEMPLE persistent ritual store', () => {
     expect(store.failRitualInterpretation('alice', retry, 'AI_INVALID_REPORT')).toBe(true);
   });
 
+
+  it('lists only owner summaries, with bounded pagination and no raw data', () => {
+    const own = store.createRitual(args('history-own'));
+    const other = store.createRitual(args('history-other', 'bob'));
+    store.executeStoredRitual('alice', own.id, () => ({ privateSnapshot: true }));
+    const claim = store.claimRitualInterpretation('alice', own.id)!;
+    store.completeRitualInterpretation('alice', claim, { privateReport: true });
+    const result = store.listRituals('alice');
+    expect(result.items.find(item => item.id === own.id)).toMatchObject({
+      status: 'completed', aiStatus: 'completed', question: own.plan.question, schools: own.plan.stages.map(s => s.artName),
+    });
+    expect(result.items.some(item => item.id === other.id)).toBe(false);
+    expect(JSON.stringify(result)).not.toMatch(/privateSnapshot|privateReport|claim_token|inputs_json/);
+    expect(store.listRituals('unknown').items).toEqual([]);
+    expect(() => store.listRituals('alice', 0)).toThrow('RITUAL_BAD_PAGE');
+    expect(() => store.listRituals('alice', 10001)).toThrow('RITUAL_BAD_PAGE');
+  });
+
+  it('paginates history without duplicate items in an unchanged catalog', () => {
+    for (let i = 0; i < 21; i++) store.createRitual(args('history-page-' + i, 'bob'));
+    const first = store.listRituals('bob', 1);
+    const second = store.listRituals('bob', 2);
+    expect(first.items).toHaveLength(20);
+    expect(first.hasMore).toBe(true);
+    expect(second.items.length).toBeGreaterThan(0);
+    expect(new Set([...first.items, ...second.items].map(x => x.id)).size).toBe(first.items.length + second.items.length);
+  });
+
 });

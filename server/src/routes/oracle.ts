@@ -3,7 +3,7 @@ import { planRitual } from '../../../shared/core/engine/ritualPlanner.js';
 import { resolveTokenUser, type TokenUser } from '../services/auth.js';
 import { inspectBirthProfile, availableRitualArts, prepareRitualInputs } from '../services/ritualInputs.js';
 import {
-  createRitual, executeStoredRitual, getRitual, getRitualByRequest,
+  createRitual, executeStoredRitual, getRitual, getRitualByRequest, listRituals,
   claimRitualInterpretation, completeRitualInterpretation, failRitualInterpretation,
   type StoredRitual,
 } from '../services/ritualStore.js';
@@ -203,6 +203,19 @@ router.post('/runs/:id/interpret', async (req, res) => {
       message: '多流派统合解读未完成；可使用 retry:true 显式重试，已完成的术数结果不会重抽。',
     });
   }
+});
+
+// GET /api/oracle/runs：本人历史摘要，绝不触发起占或 AI。
+router.get('/runs', (req, res) => {
+  const auth = requireAuth(req, res);
+  if (!auth) return;
+  const raw = req.query.page;
+  if (raw !== undefined && (typeof raw !== 'string' || !/^[1-9]\d{0,4}$/.test(raw) || Number(raw) > 10000)) {
+    return res.status(400).json({ error: 'RITUAL_BAD_PAGE', message: '页码必须是 1 至 10000 的整数。' });
+  }
+  res.set('Cache-Control', 'no-store');
+  try { return res.json({ ok: true, ...listRituals(auth.username, raw === undefined ? 1 : Number(raw)) }); }
+  catch (error) { return failRequest(res, error); }
 });
 
 // GET /api/oracle/runs/:id：只读，不会触发占卜。

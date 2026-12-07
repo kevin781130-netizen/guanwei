@@ -425,7 +425,7 @@ export class OracleApiError extends Error {
   }
 }
 
-async function oracleRequest(path: string, token: string, body?: object): Promise<OracleRun> {
+async function oracleFetch(path: string, token: string, body?: object) {
   if (!token) throw new OracleApiError(401, 'AUTH_REQUIRED', '请重新入馆取得服务端凭据。');
   const res = await fetch(API_BASE + '/oracle' + path, {
     method: body === undefined ? 'GET' : 'POST',
@@ -434,12 +434,37 @@ async function oracleRequest(path: string, token: string, body?: object): Promis
   });
   const data = await res.json().catch(() => null);
   if (!res.ok) throw new OracleApiError(res.status, data?.error || 'ORACLE_HTTP_ERROR', data?.message || '仪式请求失败（' + res.status + '）。');
+  return data;
+}
+async function oracleRequest(path: string, token: string, body?: object): Promise<OracleRun> {
+  const data = await oracleFetch(path, token, body);
   if (!data?.ok || typeof data.ritual?.id !== 'string' || !data.ritual.aiInterpretation) {
     throw new OracleApiError(502, 'ORACLE_BAD_RESPONSE', '仪式响应不完整，请查询原记录或重试原请求。');
   }
   return data.ritual as OracleRun;
 }
+export interface OracleHistoryItem {
+  id: string;
+  profileId: string;
+  ritualAt: string;
+  question: string;
+  schools: string[];
+  status: OracleRun['status'];
+  aiStatus: OracleStageStatus;
+}
+export interface OracleHistoryPage {
+  page: number;
+  hasMore: boolean;
+  items: OracleHistoryItem[];
+}
 export const apiOracle = {
+  async history(token: string, page = 1): Promise<OracleHistoryPage> {
+    const data = await oracleFetch('/runs?page=' + encodeURIComponent(page), token);
+    if (!data?.ok || !Array.isArray(data.items) || data.page !== page || typeof data.hasMore !== 'boolean') {
+      throw new OracleApiError(502, 'ORACLE_BAD_RESPONSE', '仪式目录响应不完整。');
+    }
+    return { page: data.page, hasMore: data.hasMore, items: data.items };
+  },
   run: (token: string, input: OracleRunRequest) => oracleRequest('/run', token, input),
   read: (token: string, id: string) => oracleRequest('/runs/' + encodeURIComponent(id), token),
   resume: (token: string, id: string) => oracleRequest('/runs/' + encodeURIComponent(id) + '/resume', token, {}),
