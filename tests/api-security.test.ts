@@ -207,50 +207,168 @@ describe('开放 API 硬化（P0-2）', () => {
 });
 
 
+
 describe('ORACLE TEMPLE planning API', () => {
-  it('returns a deterministic multi-school plan without executing chart or AI work', async () => {
+  async function registerOracleUser(profile?: Record<string, unknown>) {
+    const username = 'oracle_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 7);
+    const res = await post(BASE + '/api/users/register', {
+      username,
+      password: 'oracle-secret-123',
+      ...(profile ? { profile } : {}),
+    });
+    expect(res.status).toBe(200);
+    const data = await res.json();
+    return { username, token: data.token as string };
+  }
+
+  const authHeaders = (token: string) => ({ 'X-Guanwei-Token': token });
+
+  it('requires a valid user token before reading any birth profile', async () => {
     const res = await post(BASE + '/api/oracle/plan', { question: '我和他会复合吗' });
+    expect(res.status).toBe(401);
+  });
+
+  it('uses the authenticated SQLite primary profile to add a natal-context school', async () => {
+    const user = await registerOracleUser({
+      birthDate: '1990-06-15',
+      birthTime: '12:00',
+      birthHourIndex: 6,
+      gender: '男',
+    });
+
+    const res = await post(BASE + '/api/oracle/plan', {
+      question: '我和他会复合吗',
+      profileId: 'main',
+    }, authHeaders(user.token));
     expect(res.status).toBe(200);
 
     const body = await res.json();
     expect(body.ok).toBe(true);
     expect(body.plan.domain).toBe('love');
-    expect(body.plan.stages.map((stage: any) => stage.artId)).toEqual(['tarot', 'liuren']);
+    expect(body.plan.stages.map((stage: any) => stage.artId)).toEqual(['tarot', 'liuren', 'ziwei']);
+    expect(body.plan.stages[2].role).toBe('natal_context');
+    expect(body.profileContext).toEqual({
+      profileId: 'main',
+      status: 'ready',
+      missingFields: [],
+      timePrecision: 'minute',
+      locationAvailable: false,
+    });
     expect(body.execution).toEqual({
       mode: 'plan-only',
+      profileRead: true,
       chartCalculation: false,
       aiInterpretation: false,
       persistence: false,
     });
   });
 
-  it('adds a natal-context school only when the caller supplies the planning hint', async () => {
+  it('can select a saved sample profile belonging to the authenticated user', async () => {
+    const user = await registerOracleUser();
+    const sampleRes = await post(
+      BASE + '/api/users/' + encodeURIComponent(user.username) + '/samples',
+      {
+        name: '1995 生辰',
+        profile: {
+          birthDate: '1995-08-08',
+          birthTime: '08:30',
+          birthHourIndex: 4,
+          gender: '女',
+        },
+      },
+      authHeaders(user.token),
+    );
+    expect(sampleRes.status).toBe(200);
+    const sampleData = await sampleRes.json();
+    const sampleId = sampleData.samples[0].id;
+
     const res = await post(BASE + '/api/oracle/plan', {
       question: '我和他会复合吗',
-      hasBirthProfile: true,
-    });
+      profileId: sampleId,
+    }, authHeaders(user.token));
     expect(res.status).toBe(200);
 
     const body = await res.json();
+    expect(body.profileContext.profileId).toBe(sampleId);
+    expect(body.profileContext.status).toBe('ready');
     expect(body.plan.stages.map((stage: any) => stage.artId)).toEqual(['tarot', 'liuren', 'ziwei']);
-    expect(body.plan.stages[2].role).toBe('natal_context');
   });
 
-  it('rejects missing, blank, and overlong questions', async () => {
-    expect((await post(BASE + '/api/oracle/plan', {})).status).toBe(400);
-    expect((await post(BASE + '/api/oracle/plan', { question: '   ' })).status).toBe(400);
-    expect((await post(BASE + '/api/oracle/plan', { question: '问'.repeat(301) })).status).toBe(400);
+  it('ignores forged profile data and the old hasBirthProfile client hint', async () => {
+    const user = await registerOracleUser();
+    const res = await post(BASE + '/api/oracle/plan', {
+      question: '我和他会复合吗',
+      hasBirthProfile: true,
+      profile: {
+        birthDate: '1990-06-15',
+        birthTime: '12:00',
+        birthHourIndex: 6,
+        gender: '男',
+      },
+    }, authHeaders(user.token));
+    expect(res.status).toBe(200);
+
+    const body = await res.json();
+    expect(body.profileContext.status).toBe('incomplete');
+    expect(body.profileContext.missingFields).toContain('birthDate');
+    expect(body.plan.stages.map((stage: any) => stage.artId)).toEqual(['tarot', 'liuren']);
   });
 
-  it('validates stage count and profile readiness hint', async () => {
+  it('rejects impossible calendar dates as an incomplete birth profile', async () => {
+    const user = await registerOracleUser({
+      birthDate: '2001-02-30',
+      birthTime: '08:30',
+      birthHourIndex: 4,
+      gender: '女',
+    });
+    const res = await post(BASE + '/api/oracle/plan', {
+      question: '我的事业方向如何',
+    }, authHeaders(user.token));
+    expect(res.status).toBe(200);
+
+    const body = await res.json();
+    expect(body.profileContext.status).toBe('incomplete');
+    expect(body.profileContext.missingFields).toContain('birthDate');
+    expect(body.plan.stages.some((stage: any) => stage.role === 'natal_context')).toBe(false);
+  });
+
+  it('does not add natal schools when birth time is explicitly unknown', async () => {
+    const user = await registerOracleUser({
+      birthDate: '1990-06-15',
+      birthTime: '12:00',
+      birthHourIndex: 6,
+      birthTimeUnknown: true,
+      gender: '男',
+    });
+    const res = await post(BASE + '/api/oracle/plan', {
+      question: '我的事业方向如何',
+    }, authHeaders(user.token));
+    expect(res.status).toBe(200);
+
+    const body = await res.json();
+    expect(body.profileContext.missingFields).toContain('birthTime');
+    expect(body.profileContext.timePrecision).toBeNull();
+    expect(body.plan.stages.some((stage: any) => stage.role === 'natal_context')).toBe(false);
+  });
+
+  it('rejects an unknown sample id and invalid stage limits', async () => {
+    const user = await registerOracleUser();
+    expect((await post(BASE + '/api/oracle/plan', {
+      question: '我和他会复合吗',
+      profileId: 'not-my-profile',
+    }, authHeaders(user.token))).status).toBe(404);
+
     expect((await post(BASE + '/api/oracle/plan', {
       question: '我和他会复合吗',
       maxStages: 4,
-    })).status).toBe(400);
+    }, authHeaders(user.token))).status).toBe(400);
+  });
 
-    expect((await post(BASE + '/api/oracle/plan', {
-      question: '我和他会复合吗',
-      hasBirthProfile: 'yes',
-    })).status).toBe(400);
+  it('rejects missing, blank, and overlong questions', async () => {
+    const user = await registerOracleUser();
+    const headers = authHeaders(user.token);
+    expect((await post(BASE + '/api/oracle/plan', {}, headers)).status).toBe(400);
+    expect((await post(BASE + '/api/oracle/plan', { question: '   ' }, headers)).status).toBe(400);
+    expect((await post(BASE + '/api/oracle/plan', { question: '问'.repeat(301) }, headers)).status).toBe(400);
   });
 });
