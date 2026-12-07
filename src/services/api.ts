@@ -389,6 +389,24 @@ export async function apiHourInfer(params: {
 
 // ORACLE TEMPLE：只传问题、档案 ID 和幂等键；所有术数计算在服务端。
 // 不走匿名 claimToken 回退，避免误用另一个账号的本地凭据。
+
+export type OracleNpcRole = 'ritual-guide' | 'school-interpreter' | 'synthesis-oracle';
+export interface OracleNpcDialogueRequest {
+  npcRole: OracleNpcRole;
+  playerMessage: string;
+  artId?: string;
+}
+export interface OracleNpcDialogue {
+  npcRole: OracleNpcRole;
+  artId?: string;
+  speaker: string;
+  text: string;
+  emotion: 'calm' | 'mysterious' | 'warm' | 'serious';
+  delivery: 'measured' | 'whisper' | 'warm' | 'firm';
+  choices: string[];
+  references: OracleEvidenceRef[];
+}
+
 export interface OracleEvidenceRef { artId: string; field: string; value: string }
 export interface OracleReport {
   title: string;
@@ -430,9 +448,9 @@ export class OracleApiError extends Error {
   }
 }
 
-async function oracleFetch(path: string, token: string, body?: object) {
+async function oracleFetch(path: string, token: string, body?: object, routeBase = '/oracle') {
   if (!token) throw new OracleApiError(401, 'AUTH_REQUIRED', '请重新入馆取得服务端凭据。');
-  const res = await fetch(API_BASE + '/oracle' + path, {
+  const res = await fetch(API_BASE + routeBase + path, {
     method: body === undefined ? 'GET' : 'POST',
     headers: { 'Content-Type': 'application/json', 'X-Guanwei-Token': token },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
@@ -474,5 +492,22 @@ export const apiOracle = {
   read: (token: string, id: string) => oracleRequest('/runs/' + encodeURIComponent(id), token),
   resume: (token: string, id: string) => oracleRequest('/runs/' + encodeURIComponent(id) + '/resume', token, {}),
   recover: (token: string, id: string, recovery: OracleRecovery) => oracleRequest('/runs/' + encodeURIComponent(id) + '/recover', token, { ...recovery, confirm: true }),
+  async dialogue(token: string, id: string, input: OracleNpcDialogueRequest): Promise<OracleNpcDialogue> {
+    const data = await oracleFetch(
+      '/runs/' + encodeURIComponent(id) + '/dialogue',
+      token,
+      input,
+      '/game/v1/oracle',
+    );
+    const value = data?.dialogue;
+    if (!data?.ok || !value || typeof value.speaker !== 'string' || typeof value.text !== 'string'
+      || !['ritual-guide', 'school-interpreter', 'synthesis-oracle'].includes(value.npcRole)
+      || !['calm', 'mysterious', 'warm', 'serious'].includes(value.emotion)
+      || !['measured', 'whisper', 'warm', 'firm'].includes(value.delivery)
+      || !Array.isArray(value.choices) || !Array.isArray(value.references)) {
+      throw new OracleApiError(502, 'ORACLE_BAD_RESPONSE', 'NPC 对话响应不完整，请稍后重试。');
+    }
+    return value as OracleNpcDialogue;
+  },
   interpret: (token: string, id: string, retry = false) => oracleRequest('/runs/' + encodeURIComponent(id) + '/interpret', token, { retry }),
 };
