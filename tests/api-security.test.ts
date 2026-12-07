@@ -511,3 +511,60 @@ describe('ORACLE TEMPLE execution API', () => {
   });
 
 });
+
+
+describe('Game Integration Gateway v1', () => {
+  const root = BASE + '/api/game/v1';
+  let ownerToken: string, outsiderToken: string, ritualId: string;
+  const headers = (token: string) => ({ 'X-Guanwei-Token': token });
+
+  beforeAll(async () => {
+    const suffix = Date.now().toString(36);
+    const owner = await post(BASE + '/api/users/register', { username: 'game_owner_' + suffix, password: 'game-secret-123' });
+    const outsider = await post(BASE + '/api/users/register', { username: 'game_outsider_' + suffix, password: 'game-secret-123' });
+    expect(owner.status).toBe(200);
+    expect(outsider.status).toBe(200);
+    ownerToken = (await owner.json()).token;
+    outsiderToken = (await outsider.json()).token;
+  });
+
+  it('publishes a versioned manifest without provider credentials', async () => {
+    const res = await fetch(root + '/manifest');
+    expect(res.status).toBe(200);
+    const manifest = await res.json();
+    expect(manifest).toMatchObject({
+      api: 'guanwei-game-gateway',
+      version: 'v1',
+      auth: { header: 'X-Guanwei-Token', mode: 'player-session' },
+      providerCredentials: 'server-only',
+    });
+    expect(manifest.npcRoles.map((role: any) => role.id)).toEqual(['ritual-guide', 'school-interpreter', 'synthesis-oracle']);
+    expect(JSON.stringify(manifest)).not.toMatch(/LLM_.*KEY|api[_-]?key|secret/i);
+  });
+
+  it('requires a player token and rejects cross-player reads', async () => {
+    const payload = { question: '我的冒險方向', requestId: 'game-ritual-' + Date.now().toString(36), maxStages: 1 };
+    expect((await post(root + '/oracle/run', payload)).status).toBe(401);
+    const created = await post(root + '/oracle/run', payload, headers(ownerToken));
+    expect(created.status).toBe(200);
+    const first = (await created.json()).ritual;
+    ritualId = first.id;
+    expect(first.status).toBe('completed');
+    expect(first.stages).toHaveLength(1);
+    expect(first.stages[0].inputs).toBeUndefined();
+
+    const duplicate = await post(root + '/oracle/run', payload, headers(ownerToken));
+    expect(duplicate.status).toBe(200);
+    expect((await duplicate.json()).ritual.id).toBe(ritualId);
+    expect((await fetch(root + '/oracle/runs/' + ritualId)).status).toBe(401);
+    expect((await fetch(root + '/oracle/runs/' + ritualId, { headers: headers(outsiderToken) })).status).toBe(404);
+    expect((await fetch(root + '/oracle/runs/' + ritualId, { headers: headers(ownerToken) })).status).toBe(200);
+  });
+
+  it('rejects a request ID reused with a different question', async () => {
+    const requestId = 'game-conflict-' + Date.now().toString(36);
+    const payload = { question: '第一次問題', requestId, maxStages: 1 };
+    expect((await post(root + '/oracle/run', payload, headers(ownerToken))).status).toBe(200);
+    expect((await post(root + '/oracle/run', { ...payload, question: '不同問題' }, headers(ownerToken))).status).toBe(409);
+  });
+});
