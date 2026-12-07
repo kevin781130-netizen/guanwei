@@ -181,4 +181,68 @@ describe('ORACLE TEMPLE frontend', () => {
     } finally { confirm.mockRestore(); }
   });
 
+  it('talks to the ritual guide through the authenticated game API and displays evidence references', async () => {
+    const dialogue = {
+      npcRole: 'ritual-guide', speaker: '守殿引路人',
+      text: '这次结果只提供象征观察。',
+      emotion: 'warm', delivery: 'measured',
+      choices: ['继续解释', '查看其他流派'],
+      references: [{ artId: 'tarot', field: 'cards.0.name', value: '愚者' }],
+    };
+    const fetchMock = vi.fn(async (url: string) => url.endsWith('/dialogue')
+      ? new Response(JSON.stringify({ ok: true, dialogue }), { status: 200 })
+      : response(run('completed')));
+    vi.stubGlobal('fetch', fetchMock);
+    open('/oracle/r_test');
+    fireEvent.change(await screen.findByLabelText('向 NPC 提问'), { target: { value: '请解释本次结果。' } });
+    fireEvent.click(screen.getByRole('button', { name: '请 NPC 回应' }));
+    await screen.findByText('这次结果只提供象征观察。');
+    const call = fetchMock.mock.calls.find(item => item[0].endsWith('/dialogue'));
+    expect(call?.[0]).toBe('/api/game/v1/oracle/runs/r_test/dialogue');
+    expect((call?.[1]?.headers as Record<string, string>)['X-Guanwei-Token']).toBe('owner-token');
+    expect(JSON.parse(String(call?.[1]?.body))).toEqual({
+      npcRole: 'ritual-guide', playerMessage: '请解释本次结果。',
+    });
+    expect(screen.getByText('tarot · cards.0.name = 愚者')).toBeTruthy();
+    expect(screen.getByRole('button', { name: '继续解释' })).toBeTruthy();
+  });
+
+  it('sends the selected school to the school interpreter and gates synthesis until its report is ready', async () => {
+    const dialogue = {
+      npcRole: 'school-interpreter', artId: 'tarot', speaker: '塔罗解读师',
+      text: '本次牌面仅作象征参照。',
+      emotion: 'mysterious', delivery: 'whisper',
+      choices: ['解释牌面依据'],
+      references: [{ artId: 'tarot', field: 'cards.0.name', value: '愚者' }],
+    };
+    const fetchMock = vi.fn(async (url: string) => url.endsWith('/dialogue')
+      ? new Response(JSON.stringify({ ok: true, dialogue }), { status: 200 })
+      : response(run('pending')));
+    vi.stubGlobal('fetch', fetchMock);
+    open('/oracle/r_test');
+    const synthesis = await screen.findByRole('button', { name: '合参神谕者' });
+    expect((synthesis as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(screen.getByRole('button', { name: '流派解读师' }));
+    fireEvent.change(screen.getByLabelText('指定术数'), { target: { value: 'tarot' } });
+    fireEvent.change(screen.getByLabelText('向 NPC 提问'), { target: { value: '塔罗如何解释？' } });
+    fireEvent.click(screen.getByRole('button', { name: '请 NPC 回应' }));
+    await screen.findByText('本次牌面仅作象征参照。');
+    const call = fetchMock.mock.calls.find(item => item[0].endsWith('/dialogue'));
+    expect(JSON.parse(String(call?.[1]?.body))).toEqual({
+      npcRole: 'school-interpreter', playerMessage: '塔罗如何解释？', artId: 'tarot',
+    });
+  });
+
+  it('shows server-side NPC readiness errors without hiding the saved ritual', async () => {
+    const fetchMock = vi.fn(async (url: string) => url.endsWith('/dialogue')
+      ? new Response(JSON.stringify({ error: 'AI_UNCONFIGURED', message: 'AI 服务尚未配置。' }), { status: 503 })
+      : response(run('completed')));
+    vi.stubGlobal('fetch', fetchMock);
+    open('/oracle/r_test');
+    fireEvent.change(await screen.findByLabelText('向 NPC 提问'), { target: { value: '请回应。' } });
+    fireEvent.click(screen.getByRole('button', { name: '请 NPC 回应' }));
+    expect((await screen.findByRole('alert')).textContent).toContain('AI 服务尚未配置。');
+    expect(screen.getByText('测试神谕报告')).toBeTruthy();
+  });
+
 });
