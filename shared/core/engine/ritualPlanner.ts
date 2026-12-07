@@ -96,7 +96,8 @@ function makeStage(
   domainLabel: string,
   fits: ReadonlyMap<ChartArtId, ReturnType<typeof analyzeQuestionFit>>,
 ): RitualStage {
-  const fit = fits.get(artId)!;
+  const fit = fits.get(artId);
+  if (!fit || fit.suitable === false) throw new Error('RITUAL_UNSUITABLE_STAGE');
   const kind: RitualStageKind = NATAL_ARTS.has(artId) ? 'natal' : 'event';
   const fitLabel = fit.suitable === true ? '高度适配' : '部分适配';
   const roleLabel = role === 'primary'
