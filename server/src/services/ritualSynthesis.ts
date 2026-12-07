@@ -50,6 +50,7 @@ export function buildRitualSynthesisMessages(run: StoredRitual): ChatMessage[] {
     domain: run.plan.domainLabel,
     scene: run.plan.sceneLabel,
     ritualAt: run.ritualAt,
+    adaptiveDecision: run.plan.adaptiveDecision,
     schools: run.stages.map(({ stage, resultRaw }) => ({
       artId: stage.artId,
       artName: stage.artName,

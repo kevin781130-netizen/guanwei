@@ -93,6 +93,8 @@ export function getDb(): DatabaseSync {
       ai_failure_code TEXT,
       ai_updated_at INTEGER,
       adaptive_reserve_json TEXT,
+      adaptive_mode TEXT NOT NULL DEFAULT 'rules',
+      adaptive_claim_token TEXT,
       UNIQUE(username, request_id)
     );
     CREATE INDEX IF NOT EXISTS idx_ritual_owner ON ritual_runs(username, created_at DESC);
@@ -124,6 +126,8 @@ export function getDb(): DatabaseSync {
     "ALTER TABLE ritual_runs ADD COLUMN ai_failure_code TEXT",
     "ALTER TABLE ritual_runs ADD COLUMN ai_updated_at INTEGER",
     "ALTER TABLE ritual_runs ADD COLUMN adaptive_reserve_json TEXT",
+    "ALTER TABLE ritual_runs ADD COLUMN adaptive_mode TEXT NOT NULL DEFAULT 'rules'",
+    "ALTER TABLE ritual_runs ADD COLUMN adaptive_claim_token TEXT",
   ];
   for (const migration of ritualMigrations) {
     try { db.exec(migration); }

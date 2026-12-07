@@ -88,7 +88,7 @@ function OracleStart({ user, token }: { user: User; token: string }) {
       {user.samples.map(sample => <option key={sample.id} value={sample.id}>{sample.name}</option>)}
       {pending && pending.profileId !== 'main' && !user.samples.some(s => s.id === pending.profileId) && <option value={pending.profileId}>原仪式档案</option>}
     </select>
-    <p className="oracle-muted">系统先执行适配的基础术数，再依据已保存盘面的预设规则决定是否追加第三术；出生档案不完整时跳过不适用的命盘。计算完成后自动请求 AI 统合解读。</p>
+    <p className="oracle-muted">系统先执行适配的基础术数，再由已配置的 AI 比较已保存盘面的象征主题，决定是否追加第三术；AI 不可用时采用预设规则；出生档案不完整时跳过不适用的命盘。计算完成后自动请求 AI 统合解读。</p>
     <p className="oracle-muted">启占后，问题与排盘结果将保存于服务端，并发送给当前配置的 AI 服务（可能为外部服务）。重试所需问题暂存于本浏览器分页，取得仪式编号后清除。占卜仅供文化娱乐与自我反思。</p>
     {pending && <p role="status">上一次请求尚未确认，继续将沿用原编号，不重新抽牌。</p>}
     {error && <p role="alert">{error}</p>}
@@ -173,7 +173,7 @@ function OracleDetail({ id, token }: { id: string; token: string }) {
         <p className="oracle-muted">仪式编号：{run.id}</p>
         <p className="oracle-muted">可收藏此页地址，稍后以同一账号重新查看。</p>
         {run.plan.warnings.map((warning, i) => <p key={i}>{warning}</p>)}
-        {run.plan.adaptiveDecision && <p className="oracle-muted">追加决策：{run.plan.adaptiveDecision.reason}</p>}
+        {run.plan.adaptiveDecision && <p className="oracle-muted">追加决策（{run.plan.adaptiveDecision.source === 'ai' ? 'AI 象意分析' : '规则'}）：{run.plan.adaptiveDecision.reason}</p>}
         {animate && <><p className="oracle-muted">以下依序揭示已保存的盘面，不代表实时排盘进度。</p><button className="oracle-button secondary" onClick={() => setAnimate(false)}>跳过揭示动画</button></>}
         <ol className={animate ? 'oracle-stages oracle-revealing' : 'oracle-stages'}>{run.stages.map((item, index) => <li key={item.stage.artId} className={item.status === 'completed' ? 'oracle-stage-complete' : undefined} style={{ animationDelay: animate ? (index * 750) + 'ms' : undefined }}>
           <div><strong>{item.stage.artName}</strong><span>{roleLabel[item.stage.role]} · {statusLabel[item.status]}</span></div>

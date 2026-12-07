@@ -118,6 +118,8 @@ app.use('/api/users', rateLimit('users', GENERIC_LIMIT));
 app.use('/api/tarot', rateLimit('tarot', GENERIC_LIMIT));
 app.use('/api/hour', rateLimit('hour', GENERIC_LIMIT));
 app.use('/api/oracle/runs/:id/interpret', rateLimit('ai', AI_RATE_LIMIT));
+app.use('/api/oracle/run', rateLimit('oracle-reasoning', AI_RATE_LIMIT));
+app.use('/api/oracle/runs/:id/resume', rateLimit('oracle-reasoning', AI_RATE_LIMIT));
 app.use('/api/oracle', rateLimit('oracle', GENERIC_LIMIT));
 
 // 请求日志（联调排查用）

@@ -37,10 +37,12 @@ export interface CreateRitualArgs {
   inputs: PreparedRitualInputs;
   ritualAt: Date;
   reserve?: AdaptiveCandidate[];
+  adaptiveMode?: 'rules' | 'ai';
 }
 interface RunRow {
   id: string; profile_id: string; ritual_at: string; plan_json: string;
   ai_status: RitualAIStatus; ai_report_json: string | null; ai_failure_code: string | null;
+  adaptive_mode: string; adaptive_reserve_json: string | null; adaptive_claim_token: string | null;
 }
 interface StageRow {
   stage_json: string; inputs_json: string; status: StageStatus;
@@ -55,7 +57,7 @@ export interface StageClaim {
 
 function readOwned(username: string, id: string): StoredRitual | null {
   const d = getDb();
-  const run = d.prepare('SELECT id, profile_id, ritual_at, plan_json, ai_status, ai_report_json, ai_failure_code FROM ritual_runs WHERE id = ? AND username = ?').get(id, username) as unknown as RunRow | undefined;
+  const run = d.prepare('SELECT id, profile_id, ritual_at, plan_json, ai_status, ai_report_json, ai_failure_code, adaptive_mode, adaptive_reserve_json, adaptive_claim_token FROM ritual_runs WHERE id = ? AND username = ?').get(id, username) as unknown as RunRow | undefined;
   if (!run) return null;
   const rows = d.prepare('SELECT stage_json, inputs_json, status, result_json, failure_code FROM ritual_stages WHERE ritual_id = ? ORDER BY priority').all(id) as unknown as StageRow[];
   const stages: StoredStage[] = rows.map(row => ({
@@ -65,7 +67,8 @@ function readOwned(username: string, id: string): StoredRitual | null {
   const status: RitualStatus = !stages.length ? 'no_stages'
     : stages.some(s => s.status === 'failed') ? 'failed'
     : stages.some(s => s.status === 'running') ? 'running'
-    : stages.some(s => s.status === 'pending') ? 'pending' : 'completed';
+    : stages.some(s => s.status === 'pending') ? 'pending'
+    : run.adaptive_mode === 'ai' && run.adaptive_reserve_json ? (run.adaptive_claim_token ? 'running' : 'pending') : 'completed';
   return {
     id: run.id, profileId: run.profile_id, ritualAt: run.ritual_at,
     plan: JSON.parse(run.plan_json), status, stages,
@@ -118,8 +121,8 @@ export function createRitual(args: CreateRitualArgs): StoredRitual {
     }
     const id = 'r_' + randomUUID();
     const now = Date.now();
-    d.prepare('INSERT INTO ritual_runs (id, username, request_id, profile_id, plan_json, ritual_at, created_at, adaptive_reserve_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
-      .run(id, args.username, args.requestId, args.profileId, JSON.stringify(args.plan), args.ritualAt.toISOString(), now, reserve.length ? JSON.stringify(reserve) : null);
+    d.prepare('INSERT INTO ritual_runs (id, username, request_id, profile_id, plan_json, ritual_at, created_at, adaptive_reserve_json, adaptive_mode) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(id, args.username, args.requestId, args.profileId, JSON.stringify(args.plan), args.ritualAt.toISOString(), now, reserve.length ? JSON.stringify(reserve) : null, args.adaptiveMode === 'ai' ? 'ai' : 'rules');
     const insert = d.prepare('INSERT INTO ritual_stages (ritual_id, priority, art_id, stage_json, inputs_json, updated_at) VALUES (?, ?, ?, ?, ?, ?)');
     for (const item of prepared) {
       insert.run(id, item.stage.priority, item.stage.artId, JSON.stringify(item.stage), JSON.stringify(item.inputs), now);
@@ -147,12 +150,19 @@ export function claimNextStage(username: string, id: string): StageClaim | null 
 // Same transaction as final base-stage completion: no visible completed state before the adaptive decision.
 function settleAdaptiveReserve(username: string, id: string): void {
   const d = getDb();
-  const row = d.prepare('SELECT adaptive_reserve_json FROM ritual_runs WHERE id = ? AND username = ?').get(id, username) as { adaptive_reserve_json: string | null } | undefined;
-  if (!row?.adaptive_reserve_json) return;
+  const row = d.prepare('SELECT adaptive_reserve_json, adaptive_mode FROM ritual_runs WHERE id = ? AND username = ?').get(id, username) as { adaptive_reserve_json: string | null; adaptive_mode: string } | undefined;
+  if (!row?.adaptive_reserve_json || row.adaptive_mode === 'ai') return;
   const run = readOwned(username, id);
   if (!run || run.status !== 'completed') return;
   const reserve: AdaptiveCandidate[] = JSON.parse(row.adaptive_reserve_json);
   const { candidate, decision } = chooseAdaptiveStage(run.stages, reserve);
+  commitAdaptiveDecision(username, run, candidate, { ...decision, source: 'rules' });
+}
+
+type AdaptiveDecision = NonNullable<RitualPlan['adaptiveDecision']>;
+function commitAdaptiveDecision(username: string, run: StoredRitual, candidate: AdaptiveCandidate | null, decision: AdaptiveDecision): void {
+  const d = getDb();
+  const id = run.id;
   const plan = { ...run.plan, adaptiveDecision: decision };
   if (candidate) {
     const expanded = { ...plan, stages: [...plan.stages, candidate.stage] };
@@ -164,7 +174,7 @@ function settleAdaptiveReserve(username: string, id: string): void {
       .run(id, candidate.stage.priority, candidate.stage.artId, JSON.stringify(candidate.stage), JSON.stringify(candidate.inputs), Date.now());
     plan.stages = expanded.stages;
   }
-  const changed = d.prepare('UPDATE ritual_runs SET plan_json = ?, adaptive_reserve_json = NULL WHERE id = ? AND username = ? AND adaptive_reserve_json IS NOT NULL AND ai_status = ?')
+  const changed = d.prepare('UPDATE ritual_runs SET plan_json = ?, adaptive_reserve_json = NULL, adaptive_claim_token = NULL WHERE id = ? AND username = ? AND adaptive_reserve_json IS NOT NULL AND ai_status = ?')
     .run(JSON.stringify(plan), id, username, 'pending');
   if (Number(changed.changes) !== 1) throw new Error('RITUAL_ADAPTIVE_COMMIT_CONFLICT');
 }
@@ -293,6 +303,7 @@ export function listRituals(username: string, page = 1) {
     "CASE WHEN EXISTS (SELECT 1 FROM ritual_stages s WHERE s.ritual_id=r.id AND s.status='failed') THEN 'failed' " +
     "WHEN EXISTS (SELECT 1 FROM ritual_stages s WHERE s.ritual_id=r.id AND s.status='running') THEN 'running' " +
     "WHEN EXISTS (SELECT 1 FROM ritual_stages s WHERE s.ritual_id=r.id AND s.status='pending') THEN 'pending' " +
+    "WHEN r.adaptive_mode='ai' AND r.adaptive_reserve_json IS NOT NULL THEN CASE WHEN r.adaptive_claim_token IS NULL THEN 'pending' ELSE 'running' END " +
     "WHEN EXISTS (SELECT 1 FROM ritual_stages s WHERE s.ritual_id=r.id) THEN 'completed' ELSE 'no_stages' END AS status " +
     "FROM ritual_runs r WHERE r.username=? ORDER BY r.created_at DESC, r.id DESC LIMIT ? OFFSET ?"
   ).all(username, size + 1, (page - 1) * size) as unknown as {
@@ -307,4 +318,50 @@ export function listRituals(username: string, page = 1) {
         schools: plan.stages.map(stage => stage.artName), status: row.status, aiStatus: row.ai_status };
     }),
   };
+}
+
+
+export interface AdaptiveClaim {
+  ritualId: string;
+  token: string;
+  run: StoredRitual;
+  reserve: AdaptiveCandidate[];
+}
+
+/** Commit claim before any network call. No transaction is held across await. */
+export function claimAdaptiveReasoning(username: string, id: string): AdaptiveClaim | null {
+  return withTx(() => {
+    const run = readOwned(username, id);
+    if (!run || run.status !== 'pending' || run.aiInterpretation.status !== 'pending'
+      || run.stages.length !== 2 || run.stages.some(s => s.status !== 'completed')) return null;
+    const d = getDb();
+    const row = d.prepare("SELECT adaptive_reserve_json FROM ritual_runs WHERE id = ? AND username = ? AND adaptive_mode = 'ai' AND adaptive_claim_token IS NULL").get(id, username) as { adaptive_reserve_json: string | null } | undefined;
+    if (!row?.adaptive_reserve_json) return null;
+    const reserve: AdaptiveCandidate[] = JSON.parse(row.adaptive_reserve_json);
+    const token = randomUUID();
+    const changed = d.prepare("UPDATE ritual_runs SET adaptive_claim_token = ? WHERE id = ? AND username = ? AND adaptive_claim_token IS NULL AND adaptive_reserve_json IS NOT NULL AND ai_status = 'pending'").run(token, id, username);
+    if (Number(changed.changes) !== 1) return null;
+    return { ritualId: id, token, run, reserve };
+  });
+}
+
+/** Only the claimant may settle the frozen reserve. Never accept model-provided chart inputs. */
+export function completeAdaptiveReasoning(username: string, claim: AdaptiveClaim, decision?: AdaptiveDecision): boolean {
+  return withTx(() => {
+    const d = getDb();
+    const row = d.prepare("SELECT adaptive_reserve_json FROM ritual_runs WHERE id = ? AND username = ? AND adaptive_mode = 'ai' AND adaptive_claim_token = ? AND ai_status = 'pending'").get(claim.ritualId, username, claim.token) as { adaptive_reserve_json: string | null } | undefined;
+    const run = readOwned(username, claim.ritualId);
+    if (!row?.adaptive_reserve_json || !run || run.stages.length !== 2 || run.stages.some(s => s.status !== 'completed')) return false;
+    const reserve: AdaptiveCandidate[] = JSON.parse(row.adaptive_reserve_json);
+    if (!decision) {
+      const fallback = chooseAdaptiveStage(run.stages, reserve);
+      commitAdaptiveDecision(username, run, fallback.candidate, { ...fallback.decision, source: 'rules' });
+      return true;
+    }
+    if (decision.source !== 'ai' || (decision.action !== 'append' && decision.action !== 'stop')) throw new Error('RITUAL_ADAPTIVE_BAD_DECISION');
+    const selected = decision.action === 'append' ? reserve.find(c => c.stage.artId === decision.artId) : null;
+    if (decision.action === 'append' && !selected) throw new Error('RITUAL_ADAPTIVE_BAD_CANDIDATE');
+    commitAdaptiveDecision(username, run, selected ? { ...selected, stage: { ...selected.stage, reason: decision.reason } } : null, decision);
+    return true;
+  });
 }

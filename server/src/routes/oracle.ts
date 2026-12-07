@@ -6,9 +6,11 @@ import { prepareAdaptiveRitual } from '../services/ritualAdaptive.js';
 import {
   createRitual, executeStoredRitual, getRitual, getRitualByRequest, listRituals,
   claimRitualInterpretation, completeRitualInterpretation, failRitualInterpretation,
+  claimAdaptiveReasoning, completeAdaptiveReasoning,
   type StoredRitual,
 } from '../services/ritualStore.js';
 import { activeProvider, chatOnce } from '../services/llmProvider.js';
+import { buildAdaptiveMessages, parseAdaptiveDecision } from '../services/ritualReasoning.js';
 import { buildRitualSynthesisMessages, parseRitualSynthesis } from '../services/ritualSynthesis.js';
 
 const router = Router();
@@ -114,9 +116,25 @@ router.post('/plan', (req, res) => {
   } catch (error) { return failRequest(res, error); }
 });
 
+// First execute only unclaimed charts, then atomically claim at most one reasoning decision.
+async function executeWithReasoning(username: string, id: string) {
+  const base = executeStoredRitual(username, id);
+  if (!base || base.status !== 'pending') return base;
+  const claim = claimAdaptiveReasoning(username, id);
+  if (!claim) return getRitual(username, id);
+  let decision: NonNullable<typeof base.plan.adaptiveDecision> | undefined;
+  try {
+    if (activeProvider()) decision = parseAdaptiveDecision(await chatOnce(buildAdaptiveMessages(claim)), claim);
+  } catch {
+    // Model errors or invalid evidence fall back to deterministic rules, without re-drawing.
+  }
+  if (!completeAdaptiveReasoning(username, claim, decision)) throw new Error('RITUAL_ADAPTIVE_CLAIM_LOST');
+  return executeStoredRitual(username, id);
+}
+
 // POST /api/oracle/run：一次提问，由服务器规划、准备输入、保存并执行。
 // requestId 由客户端为每次明确的新仪式生成；网络重试必须复用。
-router.post('/run', (req, res) => {
+router.post('/run', async (req, res) => {
   const input = readRequest(req, res);
   if (!input) return;
   const auth = requireAuth(req, res);
@@ -131,15 +149,15 @@ router.post('/run', (req, res) => {
       if (existing.profileId !== input.profileId || existing.plan.question !== input.question || existing.plan.maxStages !== input.maxStages) {
         throw new Error('RITUAL_REQUEST_CONFLICT');
       }
-      return replyRun(res, executeStoredRitual(auth.username, existing.id));
+      return replyRun(res, await executeWithReasoning(auth.username, existing.id));
     }
     const profile = readProfile(auth, input.profileId);
     if (!profile) return profileNotFound(res);
     const ritualAt = new Date();
     const { plan } = buildPlan(input.question, input.maxStages, profile.value);
     const prepared = prepareAdaptiveRitual(plan, profile.value, ritualAt);
-    const run = createRitual({ username: auth.username, requestId, profileId: input.profileId, ...prepared, ritualAt });
-    return replyRun(res, executeStoredRitual(auth.username, run.id));
+    const run = createRitual({ username: auth.username, requestId, profileId: input.profileId, ...prepared, ritualAt, adaptiveMode: activeProvider() ? 'ai' : 'rules' });
+    return replyRun(res, await executeWithReasoning(auth.username, run.id));
   } catch (error) { return failRequest(res, error); }
 });
 
@@ -228,10 +246,10 @@ router.get('/runs/:id', (req, res) => {
 });
 
 // POST /api/oracle/runs/:id/resume：只执行尚未认领的阶段；不确定或失败状态不重抽。
-router.post('/runs/:id/resume', (req, res) => {
+router.post('/runs/:id/resume', async (req, res) => {
   const auth = requireAuth(req, res);
   if (!auth) return;
-  try { return replyRun(res, executeStoredRitual(auth.username, req.params.id)); }
+  try { return replyRun(res, await executeWithReasoning(auth.username, req.params.id)); }
   catch (error) { return failRequest(res, error); }
 });
 

@@ -220,4 +220,56 @@ describe('ORACLE TEMPLE persistent ritual store', () => {
     expect(store.getRitualByRequest('alice', 'adaptive-invalid')).toBeNull();
   });
 
+
+  function reasoningRun(requestId: string) {
+    const input = args(requestId);
+    const natal = planRitual({ question: input.plan.question, hasBirthProfile: true }).stages[2];
+    return store.createRitual({ ...input, adaptiveMode: 'ai', reserve: [{ stage: natal, inputs: { frozen: true } }] });
+  }
+  const mixed = (art: string) => art === 'tarot'
+    ? { cards: [{ name: '愚者', reversed: false }, { name: '月亮', reversed: true }] }
+    : { chuanMethod: '知一课' };
+
+  it('blocks synthesis until AI reasoning is settled and isolates the durable claim', () => {
+    const run = reasoningRun('reasoning-append');
+    expect(store.executeStoredRitual('alice', run.id, mixed)?.status).toBe('pending');
+    expect(store.claimAdaptiveReasoning('bob', run.id)).toBeNull();
+    expect(() => store.claimRitualInterpretation('alice', run.id)).toThrow('RITUAL_STAGES_NOT_COMPLETE');
+    const claim = store.claimAdaptiveReasoning('alice', run.id)!;
+    expect(claim).toBeTruthy();
+    expect(store.getRitual('alice', run.id)?.status).toBe('running');
+    db.closeDb();
+    expect(store.claimAdaptiveReasoning('alice', run.id)).toBeNull();
+    expect(store.completeAdaptiveReasoning('bob', claim)).toBe(false);
+    expect(store.completeAdaptiveReasoning('alice', { ...claim, token: 'wrong' })).toBe(false);
+    expect(() => store.completeAdaptiveReasoning('alice', claim, { action: 'append', source: 'ai', artId: 'qimen', reason: 'invalid', signals: [] })).toThrow('RITUAL_ADAPTIVE_BAD_CANDIDATE');
+    expect(store.completeAdaptiveReasoning('alice', claim, { action: 'append', source: 'ai', artId: 'ziwei', reason: '补充长期视角', signals: [] })).toBe(true);
+    expect(store.completeAdaptiveReasoning('alice', claim)).toBe(false);
+    const calculate = vi.fn((art: string, inputs: unknown) => ({ art, inputs }));
+    const done = store.executeStoredRitual('alice', run.id, calculate)!;
+    expect(calculate.mock.calls).toEqual([['ziwei', { frozen: true }]]);
+    expect(done.plan.adaptiveDecision).toMatchObject({ source: 'ai', action: 'append', artId: 'ziwei' });
+    expect(done.stages[0].resultRaw).toEqual(mixed('tarot'));
+    expect(done.status).toBe('completed');
+    expect(store.claimAdaptiveReasoning('alice', run.id)).toBeNull();
+  });
+
+  it('honors an AI stop even when a deterministic rule would append', () => {
+    const run = reasoningRun('reasoning-stop');
+    store.executeStoredRitual('alice', run.id, mixed);
+    const claim = store.claimAdaptiveReasoning('alice', run.id)!;
+    expect(store.completeAdaptiveReasoning('alice', claim, { action: 'stop', source: 'ai', reason: '不需要更多象征视角', signals: [] })).toBe(true);
+    expect(store.getRitual('alice', run.id)).toMatchObject({ status: 'completed', plan: { adaptiveDecision: { action: 'stop', source: 'ai' } } });
+    expect(store.getRitual('alice', run.id)?.stages).toHaveLength(2);
+  });
+
+  it('falls back to rules without redrawing when the model is unavailable', () => {
+    const run = reasoningRun('reasoning-fallback');
+    store.executeStoredRitual('alice', run.id, mixed);
+    const claim = store.claimAdaptiveReasoning('alice', run.id)!;
+    expect(store.completeAdaptiveReasoning('alice', claim)).toBe(true);
+    expect(store.getRitual('alice', run.id)?.plan.adaptiveDecision).toMatchObject({ action: 'append', source: 'rules' });
+    expect(store.getRitual('alice', run.id)?.stages).toHaveLength(3);
+  });
+
 });
