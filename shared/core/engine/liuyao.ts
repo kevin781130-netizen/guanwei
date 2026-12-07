@@ -29,7 +29,9 @@ export function liuyaoCalc(rng: () => number = Math.random, date?: LiuyaoDateInf
   const yao: number[] = [];
   const names: { v: number; nm: string; backs: number }[] = [];
   for (let i = 0; i < 6; i++) {
-    const backs = Math.floor(rng() * 4); // 0-3
+    // 一次均匀抽样对应三枚独立公平铜钱的 8 种等概率组合。
+    // 保留原有背数/阴阳映射及每爻一次 rng 调用；背数概率为 1:3:3:1。
+    const backs = [0, 1, 1, 2, 1, 2, 2, 3][Math.floor(rng() * 8)];
     let v: number, nm: string;
     if (backs === 0) { v = 0; nm = '老阴'; }
     else if (backs === 1) { v = 1; nm = '少阳'; }
