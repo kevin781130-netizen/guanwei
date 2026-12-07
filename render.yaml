@@ -1,0 +1,18 @@
+services:
+  - type: web
+    name: guanwei-oracle-preview
+    runtime: docker
+    branch: feat/oracle-temple-multi-school-20261207
+    region: singapore
+    plan: 0.5c-512mb
+    dockerfilePath: ./Dockerfile.all
+    dockerContext: .
+    healthCheckPath: /api/health
+    autoDeployTrigger: commit
+    disk:
+      name: guanwei-preview-data
+      mountPath: /app/data
+      sizeGB: 1
+    envVars:
+      - key: GUANWEI_DATA_DIR
+        value: /app/data
