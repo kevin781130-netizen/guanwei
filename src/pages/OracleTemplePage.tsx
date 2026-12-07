@@ -5,6 +5,7 @@ import { apiOracle, OracleApiError, type OracleRun, type OracleRunRequest } from
 import OracleReportView from '@/components/OracleReportView';
 import OracleHistory from '@/components/OracleHistory';
 import OracleStageReveal from '@/components/OracleStageReveal';
+import OracleNpcPanel from '@/components/OracleNpcPanel';
 import './oracle.css';
 
 const statusLabel = { pending: '尚未执行', running: '处理中／等待确认', completed: '已完成', failed: '失败', no_stages: '无适配术数' };
@@ -200,6 +201,7 @@ function OracleDetail({ id, token }: { id: string; token: string }) {
         {run.aiInterpretation.failureCode === 'AI_INTERRUPTED_UNKNOWN' && <p>旧请求可能已计费。只有明确选择重试才会开始新一轮 AI 预算。</p>}
         {run.aiInterpretation.status === 'completed' && run.aiInterpretation.report && <div className={animate ? 'oracle-report-reveal' : undefined} style={{ animationDelay: animate ? (run.stages.length * 750) + 'ms' : undefined }}><OracleReportView report={run.aiInterpretation.report} /></div>}
       </section>}
+      <OracleNpcPanel run={run} token={token} />
     </>}
   </>;
 }

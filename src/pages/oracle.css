@@ -48,3 +48,16 @@
 @media(prefers-reduced-motion:reduce){.oracle-revealing .oracle-stage-complete,.oracle-card.oracle-flip,.oracle-report-reveal{animation:none!important}}
 
 .oracle-stages>li>.oracle-cards,.oracle-stages>li>.oracle-stage-symbol{display:grid}
+
+.oracle-npc-roles{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}
+.oracle-npc-school{display:grid;gap:6px;margin:12px 0;color:#f0d8aa}
+.oracle-npc-school select,.oracle-npc-form textarea{box-sizing:border-box;width:100%;padding:10px 12px;border:1px solid #806c93;border-radius:8px;color:#f5ecd9;background:#15101f;font:inherit}
+.oracle-npc-transcript{display:grid;gap:12px;margin:16px 0}
+.oracle-npc-turn{border-left:2px solid #ac8c58;border-radius:0 8px 8px 0;background:#2c2239;padding:12px 14px}
+.oracle-npc-turn.player{border-left-color:#806c93;background:#191423}
+.oracle-npc-turn>strong,.oracle-npc-turn>.oracle-muted{display:block}
+.oracle-npc-choices{display:flex;flex-wrap:wrap;gap:8px}
+.oracle-npc-form label{display:block;margin:12px 0 6px;color:#f0d8aa}
+.oracle-npc-form textarea{resize:vertical}
+.oracle-npc-submit{display:flex;align-items:center;justify-content:space-between;gap:12px}
+@media(max-width:520px){.oracle-npc-roles{display:grid;grid-template-columns:1fr}.oracle-npc-roles .oracle-button{width:100%}.oracle-npc-submit{align-items:flex-end}}
