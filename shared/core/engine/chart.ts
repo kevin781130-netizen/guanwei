@@ -10,6 +10,7 @@ import { liurenCalc } from './liuren.js';
 import { xiaoliurenCalc } from './xiaoliuren.js';
 import { tarotDraw } from './tarot.js';
 import { allTarotSpreads } from '../data/tarotSpreads.js';
+import { civilClock } from './civilClock.js';
 
 export const CHART_ARTS = ['bazi', 'ziwei', 'astrology', 'qimen', 'meihua', 'liuyao', 'liuren', 'xiaoliuren', 'tarot'] as const;
 export type ChartArtId = typeof CHART_ARTS[number];
@@ -23,30 +24,31 @@ export function chartCalc(artId: string, inputs: any): unknown {
     case 'bazi': {
       const i = inputs || {};
       if (i.y == null || i.m == null || i.d == null) throw new Error('BaziInput 需 y/m/d');
-      return baziCalc({ y: i.y, m: i.m, d: i.d, hourIndex: i.hourIndex, time: i.time, gender: i.gender, location: i.location });
+      return baziCalc({ y: i.y, m: i.m, d: i.d, hourIndex: i.hourIndex, time: i.time, gender: i.gender, location: i.location, referenceAt: i.referenceAt });
     }
     case 'ziwei': {
       const i = inputs || {};
-      return ziweiCalc({ ganzhi: i.ganzhi, month: i.month, day: i.day, hour: i.hour, time: i.time, location: i.location, gender: i.gender, birthYear: i.birthYear, solarDate: i.solarDate });
+      return ziweiCalc({ ganzhi: i.ganzhi, month: i.month, day: i.day, hour: i.hour, time: i.time, location: i.location, gender: i.gender, birthYear: i.birthYear, solarDate: i.solarDate, referenceAt: i.referenceAt });
     }
     case 'astrology': {
       const i = inputs || {};
       return astrologyCalc(i.y, i.m, i.d, i.hour || 0, i.min || 0, i.lng, i.lat, i.houseSystem);
     }
     case 'qimen': {
-      return qimenCalc({ datetime: inputs?.datetime ? new Date(inputs.datetime) : new Date() });
+      return qimenCalc({ datetime: inputs?.datetime ? new Date(inputs.datetime) : new Date(), clockBasis: inputs?.clockBasis });
     }
     case 'meihua': {
       const i = inputs || {};
-      return meihuaCalc({ mode: i.mode || 'time', n1: i.n1, n2: i.n2, n3: i.n3, now: i.now ? new Date(i.now) : undefined });
+      return meihuaCalc({ mode: i.mode || 'time', n1: i.n1, n2: i.n2, n3: i.n3, now: i.now ? new Date(i.now) : undefined, clockBasis: i.clockBasis });
     }
     case 'liuyao': {
       const now = inputs?.datetime === undefined ? new Date() : new Date(inputs.datetime);
       if (!Number.isFinite(now.getTime())) throw new Error('LiuyaoInput datetime invalid');
-      return liuyaoCalc(undefined, { y: now.getFullYear(), m: now.getMonth() + 1, d: now.getDate() });
+      const c = civilClock(now, inputs?.clockBasis);
+      return liuyaoCalc(undefined, { y: c.y, m: c.m, d: c.d, ...(inputs?.clockBasis === 'utc+08' ? { h: c.h, min: c.min, sec: c.sec, ms: c.ms } : {}) });
     }
     case 'liuren': {
-      return liurenCalc(inputs?.datetime ? new Date(inputs.datetime) : new Date());
+      return liurenCalc(inputs?.datetime ? new Date(inputs.datetime) : new Date(), inputs?.clockBasis);
     }
     case 'xiaoliuren': {
       const i = inputs || {};

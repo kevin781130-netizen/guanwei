@@ -1,5 +1,6 @@
 // ORACLE TEMPLE：只准备既有 chartCalc 的输入，不进行抽牌、起卦或模型调用。
 import { Solar } from 'lunar-typescript';
+import { civilClock, STANDARD_CLOCK } from '../../../shared/core/engine/civilClock.js';
 import type { ChartArtId } from '../../../shared/core/engine/chart.js';
 import { RITUAL_ART_IDS, type RitualPlan } from '../../../shared/core/engine/ritualPlanner.js';
 import type { PreparedRitualInputs } from './ritualOrchestrator.js';
@@ -118,13 +119,14 @@ function natalInputs(value: unknown) {
 
 /**
  * 所有时占共享同一服务端时刻，不取浏览器时区。
- * 沿用上游 Date 本地钟表语义；部署应设置 TZ=Asia/Shanghai 或 Asia/Taipei。
+ * 新仪式固定 UTC+08:00 标准时；标记随输入保存，不依赖主机时区。
  * 出生时间沿用上游 UTC+8 口径，现有档案没有独立出生时区字段。
  */
 export function prepareRitualInputs(plan: RitualPlan, profile: unknown, ritualAt: Date): PreparedRitualInputs {
   if (!(ritualAt instanceof Date) || !Number.isFinite(ritualAt.getTime())) throw new Error('RITUAL_INVALID_TIME');
   const clock = new Date(ritualAt.getTime());
   const datetime = clock.toISOString();
+  const civil = civilClock(clock, STANDARD_CLOCK);
   const available = new Set(availableRitualArts(profile));
   const prepared: PreparedRitualInputs = {};
 
@@ -139,19 +141,19 @@ export function prepareRitualInputs(plan: RitualPlan, profile: unknown, ritualAt
       case 'qimen':
       case 'liuren':
       case 'liuyao':
-        prepared[art] = { datetime };
+        prepared[art] = { datetime, clockBasis: STANDARD_CLOCK };
         break;
       case 'meihua':
-        prepared[art] = { mode: 'time', now: datetime };
+        prepared[art] = { mode: 'time', now: datetime, clockBasis: STANDARD_CLOCK };
         break;
       case 'xiaoliuren': {
-        const lunar = Solar.fromYmd(clock.getFullYear(), clock.getMonth() + 1, clock.getDate()).getLunar();
-        prepared[art] = { mode: 'time', m: Math.abs(lunar.getMonth()), d: lunar.getDay(), h: hourIndex(clock.getHours()) };
+        const lunar = Solar.fromYmd(civil.y, civil.m, civil.d).getLunar();
+        prepared[art] = { mode: 'time', m: Math.abs(lunar.getMonth()), d: lunar.getDay(), h: hourIndex(civil.h) };
         break;
       }
       case 'bazi': {
         const n = natalInputs(profile);
-        prepared[art] = { y: n.y, m: n.m, d: n.d, hourIndex: n.index, time: n.time, gender: n.gender, location: n.location };
+        prepared[art] = { y: n.y, m: n.m, d: n.d, hourIndex: n.index, time: n.time, gender: n.gender, location: n.location, referenceAt: datetime };
         break;
       }
       case 'ziwei': {
@@ -162,7 +164,7 @@ export function prepareRitualInputs(plan: RitualPlan, profile: unknown, ritualAt
         prepared[art] = {
           ganzhi: lunar.getYearInGanZhi(), month: Math.abs(month) + (month < 0 && day > 15 ? 1 : 0),
           day, hour: n.index, time: n.time, location: n.location, gender: n.gender,
-          birthYear: n.y, solarDate: [n.y, n.m, n.d],
+          birthYear: n.y, solarDate: [n.y, n.m, n.d], referenceAt: datetime,
         };
         break;
       }

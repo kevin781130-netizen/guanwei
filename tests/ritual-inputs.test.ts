@@ -6,7 +6,7 @@ import { ziweiCalc } from '../shared/core/engine/ziwei';
 import { planRitual, type RitualPlan } from '../shared/core/engine/ritualPlanner';
 import { availableRitualArts, inspectBirthProfile, prepareRitualInputs } from '../server/src/services/ritualInputs';
 
-const clock = new Date(2026, 11, 7, 23, 15);
+const clock = new Date('2026-12-07T23:15:00+08:00');
 const profile = {
   birthDate: '2000-02-29', birthTime: '08:30', birthHourIndex: 4, gender: '女',
   location: { province: '北京', city: '北京', district: '', lng: 116.4, lat: 39.9 },
@@ -27,9 +27,9 @@ describe('ORACLE TEMPLE input adapters', () => {
   });
   it('uses one shared timestamp for all clock-based schools', () => {
     for (const art of ['qimen', 'liuren', 'liuyao'] as const) {
-      expect(prepareRitualInputs(single(art), {}, clock)[art]).toEqual({ datetime: clock.toISOString() });
+      expect(prepareRitualInputs(single(art), {}, clock)[art]).toEqual({ datetime: clock.toISOString(), clockBasis: 'utc+08' });
     }
-    expect(prepareRitualInputs(single('meihua'), {}, clock).meihua).toEqual({ mode: 'time', now: clock.toISOString() });
+    expect(prepareRitualInputs(single('meihua'), {}, clock).meihua).toEqual({ mode: 'time', now: clock.toISOString(), clockBasis: 'utc+08' });
     const lunar = Solar.fromYmd(2026, 12, 7).getLunar();
     expect(prepareRitualInputs(single('xiaoliuren'), {}, clock).xiaoliuren).toEqual({
       mode: 'time', m: Math.abs(lunar.getMonth()), d: lunar.getDay(), h: 0,

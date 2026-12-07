@@ -1,5 +1,6 @@
 // 真太阳时：经度修正 + 均时差 EoT + 中国夏令时回拨
 import type { TrueSolarTime } from '../types';
+import { shiftCivilDate } from './civilClock';
 
 // 中国夏令时区间（1986-1991，北京时间 02:00 起止）
 const DST_PERIODS: [number, number, number, number, number, number][] = [
@@ -26,7 +27,7 @@ export function isChinaDST(y: number, m: number, d: number, hour = 12, min = 0):
 
 // 一年中的第几天
 function dayOfYear(y: number, m: number, d: number): number {
-  return Math.floor((new Date(y, m - 1, d).getTime() - new Date(y, 0, 1).getTime()) / 86400000) + 1;
+  return Math.floor((Date.UTC(y, m - 1, d) - Date.UTC(y, 0, 1)) / 86400000) + 1;
 }
 
 /**
@@ -83,7 +84,5 @@ export function longitudeCorrectedHourIndex(hour: number, lng: number): number {
 
 // 校正日期（应用 dateOffset）
 export function shiftedDate(y: number, m: number, d: number, offset: number): [number, number, number] {
-  const dt = new Date(y, m - 1, d);
-  dt.setDate(dt.getDate() + offset);
-  return [dt.getFullYear(), dt.getMonth() + 1, dt.getDate()];
+  return shiftCivilDate(y, m, d, offset);
 }

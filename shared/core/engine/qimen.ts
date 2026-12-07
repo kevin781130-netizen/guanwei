@@ -4,18 +4,17 @@
 import { GAN, ZHI, mod } from '../data/ganzhi';
 import { QM_SEASONS, QM_STARS, QM_MEN } from '../data/qimen';
 import { daysSince, currentJieqiNameExact, getJieQiTableExact, beijingMs } from './calendar';
+import { civilClock, shiftCivilDate } from './civilClock';
 import type { QimenInput, QimenResult } from '../types';
 
 
 export function qimenCalc(input: QimenInput): QimenResult {
   const d = input.datetime instanceof Date ? input.datetime : new Date(input.datetime);
-  const h = d.getHours();
+  const { y: jy, m: jm, d: jd, h, min, sec, ms } = civilClock(d, input.clockBasis);
   // 原始日（节气/拆补基准，**不可**随夜子时前移，否则距交节天数多算一天、三元错位）
-  const jy = d.getFullYear(), jm = d.getMonth() + 1, jd = d.getDate();
   // 夜子时（23:00-23:59）归次日：仅「日柱」进一日，否则时柱五鼠遁用错日干、整盘（值符/值使/五层）全错
   // 2026-09 修 P0：与 qimen-dunjia 对拍，h=23 时 336/336 天日柱不一致
-  const dEff = h === 23 ? new Date(d.getTime() + 86400000) : d;
-  const y = dEff.getFullYear(), m = dEff.getMonth() + 1, day = dEff.getDate();
+  const [y, m, day] = shiftCivilDate(jy, jm, jd, h === 23 ? 1 : 0);
   /* 日干支 */
   const dIdx = mod(daysSince(y, m, day) + 55, 60);
   const dayGZ = GAN[dIdx % 10] + ZHI[dIdx % 12];
@@ -25,8 +24,8 @@ export function qimenCalc(input: QimenInput): QimenResult {
   const hgIdx = mod((dgIdx % 5) * 2 + hourIndex, 10);
   const hourGZ = GAN[hgIdx] + ZHI[hourIndex];
   /* 当前节气（时刻级：交节当天按钟表时刻切换）→ 阴阳遁 */
-  const _t = beijingMs(jy, jm, jd, h);                       // 原始时刻（节气基准）
-  const jqName = currentJieqiNameExact(jy, jm, jd, h);
+  const _t = beijingMs(jy, jm, jd, h, min, sec, ms);                       // 原始时刻（节气基准）
+  const jqName = currentJieqiNameExact(jy, jm, jd, h, min, sec, ms);
   const season = QM_SEASONS.find(s => s.name === jqName);
   if (!season) throw new Error('节气未找到: ' + jqName);
   const yin = season.yin;

@@ -25,6 +25,7 @@ export interface TrueSolarTime {
 
 // 八字输入输出
 export interface BaziInput {
+  referenceAt?: string; // frozen ISO instant for current-year context
   y: number; m: number; d: number;
   hourIndex: number;         // 0-11
   time?: string;              // 精确出生时刻 HH:MM（有 location 时以此做真太阳时校正）
@@ -58,6 +59,7 @@ export interface BaziResult {
 
 // 紫微输入输出
 export interface ZiweiInput {
+  referenceAt?: string; // frozen ISO instant for current-year context
   ganzhi: string;            // 如 癸酉
   month: number; day: number; hour: number;
   time?: string;              // 精确出生时刻 HH:MM（有 location 时以此校正时辰）
@@ -96,7 +98,7 @@ export interface ZiweiResult {
 }
 
 // 奇门输入输出
-export interface QimenInput { datetime: string | Date }
+export interface QimenInput { datetime: string | Date; clockBasis?: 'utc+08' }
 export interface QimenResult {
   yin: boolean; ju: number; jqName: string;
   dayGZ: string; hourGZ: string;
@@ -114,6 +116,7 @@ export interface MeihuaInput {
   mode: 'time' | 'num';
   n1?: number; n2?: number; n3?: number;
   now?: Date;
+  clockBasis?: 'utc+08';
 }
 export interface MeihuaResult {
   upper: number; lower: number; move: number;

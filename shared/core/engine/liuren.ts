@@ -3,6 +3,7 @@
 import { GAN, ZHI, WUXING, mod } from '../data/ganzhi';
 import { LR_JIANGS, LR_GANJI } from '../data/liuren';
 import { daysSince, currentJieqiNameExact, getJieQiTableExact, beijingMs } from './calendar';
+import { civilClock, shiftCivilDate, type ClockBasis } from './civilClock';
 import type { LiurenResult } from '../types';
 
 // ─── 九宗门辅助表 ───
@@ -239,14 +240,12 @@ export function jiuzongmen(tianpan: Record<number, string>, ganJi: string, dayZh
   }
 }
 
-export function liurenCalc(dt: string | Date): LiurenResult {
+export function liurenCalc(dt: string | Date, clockBasis?: ClockBasis): LiurenResult {
   const d = dt instanceof Date ? dt : new Date(dt);
-  const h = d.getHours();
+  const { y: jy, m: jm, d: jd, h, min, sec, ms } = civilClock(d, clockBasis);
   // 原始日：节气/月将基准（不随夜子时前移）
-  const jy = d.getFullYear(), jm = d.getMonth() + 1, jd = d.getDate();
   // 夜子时（23:00-23:59）归次日——仅日柱进一日（与奇门/八字 sect2 口径一致）
-  const dEff = h === 23 ? new Date(d.getTime() + 86400000) : d;
-  const y = dEff.getFullYear(), m = dEff.getMonth() + 1, day = dEff.getDate();
+  const [y, m, day] = shiftCivilDate(jy, jm, jd, h === 23 ? 1 : 0);
   const hourIndex = Math.floor(((h + 1) % 24) / 2); // 0=子
   /* 日干支 */
   const dIdx = mod(daysSince(y, m, day) + 55, 60);
@@ -263,7 +262,7 @@ export function liurenCalc(dt: string | Date): LiurenResult {
     处暑: '巳', 秋分: '辰', 霜降: '卯', 小雪: '寅', 冬至: '丑', 大寒: '子',
   };
   // 北京钟表时刻（原始日 +08:00）：与节气时刻同基准，进程时区无关（CI/容器 TZ=UTC 亦正确）
-  const _t = beijingMs(jy, jm, jd, h);
+  const _t = beijingMs(jy, jm, jd, h, min, sec, ms);
   let jiang = '丑';
   {
     const jqTimes: { name: string; time: number }[] = [];
@@ -279,7 +278,7 @@ export function liurenCalc(dt: string | Date): LiurenResult {
     }
   }
   const jiangIdx = ZHI.indexOf(jiang as any);
-  const jqName = currentJieqiNameExact(jy, jm, jd, h);
+  const jqName = currentJieqiNameExact(jy, jm, jd, h, min, sec, ms);
   /* 天盘：月将加时顺布 */
   const tianpan: Record<number, string> = {};
   for (let i = 0; i < 12; i++) tianpan[mod(hourIndex + i, 12)] = ZHI[mod(jiangIdx + i, 12)];
