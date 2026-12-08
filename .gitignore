@@ -70,3 +70,12 @@ docs/week-plan-*.md
 
 # 本地星历对照测试 venv（pyswisseph，CI 用系统 python）
 .swe-venv/
+
+# ===== 桌面端构建产物与本地 AI 模型权重（绝不入库） =====
+server/dist-bundle/
+desktop/dist/
+desktop/release/
+desktop/out/
+*.gguf
+*.bin.part
+models/

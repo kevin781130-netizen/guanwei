@@ -46,6 +46,7 @@ import hourRouter from './routes/hour.js';
 import oracleRouter from './routes/oracle.js';
 import gameRouter from './routes/game.js';
 import { DATA_DIR, DIVINE_DB } from './services/dataDir.js';
+import { closeDb } from './services/db.js';
 import { ensureInit as initUsersStore, userCount } from './services/usersStore.js';
 
 const app = express();
@@ -166,6 +167,62 @@ app.use('/api/game', gameRouter);
 // Versioned game facade reuses the same authenticated Oracle handlers and SQLite records.
 app.use('/api/game/v1/oracle', oracleRouter);
 
+// API 路由优先于静态文件与 SPA fallback：未匹配的 /api/* 一律返回 JSON 404，绝不回退到 index.html
+app.use('/api', (_req, res) => {
+  res.status(404).json({ error: 'API_NOT_FOUND', message: '接口不存在' });
+});
+
+// 桌面模式同源静态资源服务（仅在设置 GUANWEI_STATIC_DIR 时启用，不影响原有纯 API Web Server 模式）
+const rawStaticDir = (process.env.GUANWEI_STATIC_DIR || '').trim();
+if (rawStaticDir) {
+  const staticRoot = path.resolve(rawStaticDir);
+  if (fs.existsSync(staticRoot) && fs.statSync(staticRoot).isDirectory()) {
+    // 严格路径穿越防护：拦截空字节、编码/明文 .. 及越界解析
+    app.use((req, res, next) => {
+      if (req.method !== 'GET' && req.method !== 'HEAD') return next();
+      const rawPath = (req.url || '/').split('?')[0];
+      if (rawPath.includes('\0') || rawPath.includes('\\')) {
+        return res.status(400).json({ error: 'BAD_PATH', message: '非法资源路径' });
+      }
+      let decoded = '';
+      try { decoded = decodeURIComponent(rawPath); } catch {
+        return res.status(400).json({ error: 'BAD_PATH', message: '非法资源路径编码' });
+      }
+      if (decoded.includes('\0') || decoded.includes('\\') || decoded.split('/').some(seg => seg === '..')) {
+        return res.status(403).json({ error: 'PATH_TRAVERSAL_BLOCKED', message: '禁止越界访问' });
+      }
+      const resolved = path.resolve(staticRoot, '.' + (decoded.startsWith('/') ? decoded : '/' + decoded));
+      if (resolved !== staticRoot && !resolved.startsWith(staticRoot + path.sep)) {
+        return res.status(403).json({ error: 'PATH_TRAVERSAL_BLOCKED', message: '禁止越界访问' });
+      }
+      next();
+    });
+
+    app.use(express.static(staticRoot, {
+      dotfiles: 'deny',
+      index: 'index.html',
+      setHeaders: (res, filePath) => {
+        if (filePath.endsWith('index.html')) {
+          res.setHeader('Cache-Control', 'no-store');
+        }
+      },
+    }));
+
+    // SPA fallback（仅对非 /api 路径回退至 index.html；带静态扩展名的缺失资源返回 404）
+    const indexHtml = path.join(staticRoot, 'index.html');
+    app.get('*', (req, res, next) => {
+      if (req.path.startsWith('/api')) return next();
+      if (path.extname(req.path)) return res.status(404).end();
+      if (!fs.existsSync(indexHtml)) return res.status(404).end();
+      res.setHeader('Cache-Control', 'no-store');
+      res.sendFile(indexHtml);
+    });
+    console.log(`[static] 已挂载桌面静态资源目录: ${staticRoot}`);
+  } else {
+    console.warn(`[static] GUANWEI_STATIC_DIR 不存在或非目录，忽略: ${staticRoot}`);
+  }
+}
+
 // 统一错误处理（2026-09 修 P1-1）：JSON 解析失败/未捕获异常一律返回 JSON，
 // 且不把堆栈与绝对路径回给客户端（原实现由 Express 默认处理器返回 HTML 堆栈页）
 app.use((err: any, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
@@ -186,14 +243,37 @@ try {
   console.error('[store] 初始化失败:', e?.message || e);
 }
 
-app.listen(Number(PORT), HOST, () => {
+const httpServer = app.listen(Number(PORT), HOST, () => {
+  const addr = httpServer.address();
+  const boundPort = typeof addr === 'object' && addr ? addr.port : Number(PORT);
   console.log(`
   🎴 观微后端服务已启动
   
-  地址: http://localhost:${PORT}
-  健康检查: http://localhost:${PORT}/api/health
-  塔罗API: http://localhost:${PORT}/api/tarot
+  地址: http://${HOST}:${boundPort}
+  健康检查: http://${HOST}:${boundPort}/api/health
+  塔罗API: http://${HOST}:${boundPort}/api/tarot
   `);
 });
+
+// 优雅关闭（SIGTERM / SIGINT）：停止接收新连接 → 断开空闲连接 → SQLite WAL 落盘关闭 → 干净退出
+let shuttingDown = false;
+function gracefulShutdown(signal: string): void {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  console.log(`[server] 收到 ${signal}，开始优雅关闭…`);
+  const forceTimer = setTimeout(() => {
+    try { closeDb(); } catch { /* ignore */ }
+    process.exit(0);
+  }, 5000);
+  forceTimer.unref();
+  httpServer.close(() => {
+    try { closeDb(); } catch { /* ignore */ }
+    console.log('[server] HTTP 与 SQLite 已安全关闭');
+    process.exit(0);
+  });
+  httpServer.closeIdleConnections?.();
+}
+process.on('SIGTERM', () => gracefulShutdown('SIGTERM'));
+process.on('SIGINT', () => gracefulShutdown('SIGINT'));
 
 export default app;

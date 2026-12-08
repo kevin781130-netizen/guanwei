@@ -176,8 +176,10 @@ export function setMeta(k: string, v: string): void {
   getDb().prepare('INSERT INTO meta (k, v) VALUES (?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v').run(k, v);
 }
 
-/** 仅测试/运维用：关闭句柄（下次调用重新打开） */
+/** 优雅关闭句柄：先执行 WAL checkpoint 确保数据完整落盘，再关闭句柄（下次调用重新打开） */
 export function closeDb(): void {
-  try { db?.close(); } catch { /* ignore */ }
+  if (!db) return;
+  try { db.exec('PRAGMA wal_checkpoint(TRUNCATE)'); } catch { /* ignore */ }
+  try { db.close(); } catch { /* ignore */ }
   db = null;
 }
