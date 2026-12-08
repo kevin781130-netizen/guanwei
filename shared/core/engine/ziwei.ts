@@ -3,6 +3,7 @@ import { NAYIN, ganZhiIndex, mod } from '../data/ganzhi';
 import { GAN } from '../data/ganzhi';
 import { trueSolarTime } from './trueSolarTime';
 import { daysSince } from './calendar';
+import { civilClock, STANDARD_CLOCK } from './civilClock';
 import type { ZiweiInput, ZiweiResult } from '../types';
 
 import { PALACE_NAMES, ZW_SIHUA, ZW_BRIGHTNESS, LU_CUN, KUI_YUE, TIAN_MA, HUO_START, LING_START, ZW_GEJU } from '../data/ziwei';
@@ -258,7 +259,7 @@ export function ziweiCalc(input: ZiweiInput): ZiweiResult {
     dayun.push({ palaceIdx, start: startAge + i * 10, end: startAge + i * 10 + 9 });
   }
   const birthYear = input.birthYear || 1993;
-  const nowYear = new Date().getFullYear();
+  const nowYear = civilClock(input.referenceAt === undefined ? new Date() : new Date(input.referenceAt), STANDARD_CLOCK).y;
   const nominalAge = Math.max(nowYear - birthYear + 1, 1);
   let curDayunIdx = 0;
   for (let i = 0; i < dayun.length; i++) {

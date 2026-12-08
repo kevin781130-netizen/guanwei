@@ -2,7 +2,7 @@
 //
 // 背景（2026-09 W38 架构欠债 #4）：用户库曾是 JSON（db.json）、占卜记录是 SQLite（guanwei.db），
 // 两套存储两套写法：JSON 侧靠「进程内 Promise 串行 + 临时文件 rename」，SQLite 侧靠事务。
-// 现合并为**同一个 SQLite 库**：users / divinations / ai_fail_logs / meta 四张表，
+// 现合并为**同一个 SQLite 库**：users / divinations / ai_fail_logs / ritual_runs / ritual_stages / meta 共用同一 SQLite 库，
 // 所有写操作走 BEGIN IMMEDIATE 事务，跨进程亦安全（busy_timeout + WAL）。
 //
 // 依赖：node:sqlite（Node 22 内置，零依赖）
@@ -79,11 +79,63 @@ export function getDb(): DatabaseSync {
       created_at  INTEGER NOT NULL
     );
 
+    CREATE TABLE IF NOT EXISTS ritual_runs (
+      id TEXT PRIMARY KEY,
+      username TEXT NOT NULL REFERENCES users(username),
+      request_id TEXT NOT NULL,
+      profile_id TEXT NOT NULL,
+      plan_json TEXT NOT NULL,
+      ritual_at TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      ai_status TEXT NOT NULL DEFAULT 'pending',
+      ai_claim_token TEXT,
+      ai_report_json TEXT,
+      ai_failure_code TEXT,
+      ai_updated_at INTEGER,
+      adaptive_reserve_json TEXT,
+      adaptive_mode TEXT NOT NULL DEFAULT 'rules',
+      adaptive_claim_token TEXT,
+      UNIQUE(username, request_id)
+    );
+    CREATE INDEX IF NOT EXISTS idx_ritual_owner ON ritual_runs(username, created_at DESC);
+    CREATE TABLE IF NOT EXISTS ritual_stages (
+      ritual_id TEXT NOT NULL REFERENCES ritual_runs(id) ON DELETE CASCADE,
+      priority INTEGER NOT NULL CHECK(priority BETWEEN 1 AND 3),
+      art_id TEXT NOT NULL,
+      stage_json TEXT NOT NULL,
+      inputs_json TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','running','completed','failed')),
+      claim_token TEXT,
+      result_json TEXT,
+      failure_code TEXT,
+      updated_at INTEGER NOT NULL,
+      PRIMARY KEY(ritual_id, priority),
+      UNIQUE(ritual_id, art_id)
+    );
+
     CREATE TABLE IF NOT EXISTS meta (
       k TEXT PRIMARY KEY,
       v TEXT NOT NULL
     );
   `);
+  // 老库迁移：补 ORACLE TEMPLE AI 解读状态列；已存在列视为正常升级。
+  const ritualMigrations = [
+    "ALTER TABLE ritual_runs ADD COLUMN ai_status TEXT NOT NULL DEFAULT 'pending'",
+    "ALTER TABLE ritual_runs ADD COLUMN ai_claim_token TEXT",
+    "ALTER TABLE ritual_runs ADD COLUMN ai_report_json TEXT",
+    "ALTER TABLE ritual_runs ADD COLUMN ai_failure_code TEXT",
+    "ALTER TABLE ritual_runs ADD COLUMN ai_updated_at INTEGER",
+    "ALTER TABLE ritual_runs ADD COLUMN adaptive_reserve_json TEXT",
+    "ALTER TABLE ritual_runs ADD COLUMN adaptive_mode TEXT NOT NULL DEFAULT 'rules'",
+    "ALTER TABLE ritual_runs ADD COLUMN adaptive_claim_token TEXT",
+  ];
+  for (const migration of ritualMigrations) {
+    try { db.exec(migration); }
+    catch (e: any) {
+      if (!/duplicate column/i.test((e && e.message) || '')) throw e;
+    }
+  }
+
   // 老库迁移：补 divinations.profile_id 列（2026-08-20 档案隔离）——必须在引用该列的索引之前
   try {
     db.exec("ALTER TABLE divinations ADD COLUMN profile_id TEXT NOT NULL DEFAULT 'main'");

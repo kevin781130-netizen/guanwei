@@ -43,6 +43,8 @@ import aiRouter from './routes/ai.js';
 import usersRouter from './routes/users.js';
 import divineRouter from './routes/divine.js';
 import hourRouter from './routes/hour.js';
+import oracleRouter from './routes/oracle.js';
+import gameRouter from './routes/game.js';
 import { DATA_DIR, DIVINE_DB } from './services/dataDir.js';
 import { ensureInit as initUsersStore, userCount } from './services/usersStore.js';
 
@@ -116,6 +118,15 @@ app.use('/api/users', rateLimit('users', GENERIC_LIMIT));
 // 其余匿名计算端点（原不在任何桶内 → 可被无上限刷，2026-09 修 P0-5/P2-7）
 app.use('/api/tarot', rateLimit('tarot', GENERIC_LIMIT));
 app.use('/api/hour', rateLimit('hour', GENERIC_LIMIT));
+app.use('/api/oracle/runs/:id/interpret', rateLimit('ai', AI_RATE_LIMIT));
+app.use('/api/game/v1/oracle/runs/:id/interpret', rateLimit('ai', AI_RATE_LIMIT));
+app.use('/api/game/v1/oracle/runs/:id/dialogue', rateLimit('ai', AI_RATE_LIMIT));
+app.use('/api/oracle/run', rateLimit('oracle-reasoning', AI_RATE_LIMIT));
+app.use('/api/game/v1/oracle/run', rateLimit('oracle-reasoning', AI_RATE_LIMIT));
+app.use('/api/oracle/runs/:id/resume', rateLimit('oracle-reasoning', AI_RATE_LIMIT));
+app.use('/api/game/v1/oracle/runs/:id/resume', rateLimit('oracle-reasoning', AI_RATE_LIMIT));
+app.use('/api/oracle', rateLimit('oracle', GENERIC_LIMIT));
+app.use('/api/game', rateLimit('game', GENERIC_LIMIT));
 
 // 请求日志（联调排查用）
 app.use((req, res, next) => {
@@ -130,7 +141,7 @@ app.get('/api', (_req, res) => {
   res.json({
     name: '观微后端',
     status: 'ok',
-    endpoints: ['/api/health', '/api/ai/providers', '/api/ai/interpret', '/api/ai/interpret/stream', '/api/users/*', '/api/divine'],
+    endpoints: ['/api/health', '/api/ai/providers', '/api/ai/interpret', '/api/ai/interpret/stream', '/api/users/*', '/api/divine', '/api/oracle/plan', '/api/oracle/run', '/api/oracle/runs', '/api/oracle/runs/:id', '/api/oracle/runs/:id/resume', '/api/oracle/runs/:id/recover', '/api/oracle/runs/:id/interpret', '/api/game/v1/manifest', '/api/game/v1/oracle/*', '/api/game/v1/oracle/runs/:id/dialogue'],
     time: Date.now(),
   });
 });
@@ -150,6 +161,10 @@ app.use('/api/ai', aiRouter);
 app.use('/api/users', usersRouter);
 app.use('/api/divine', divineRouter);
 app.use('/api', hourRouter);
+app.use('/api/oracle', oracleRouter);
+app.use('/api/game', gameRouter);
+// Versioned game facade reuses the same authenticated Oracle handlers and SQLite records.
+app.use('/api/game/v1/oracle', oracleRouter);
 
 // 统一错误处理（2026-09 修 P1-1）：JSON 解析失败/未捕获异常一律返回 JSON，
 // 且不把堆栈与绝对路径回给客户端（原实现由 Express 默认处理器返回 HTML 堆栈页）

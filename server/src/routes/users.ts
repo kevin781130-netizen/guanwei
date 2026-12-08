@@ -32,6 +32,7 @@ function sanitizeProfile(input: any): Record<string, unknown> | null {
   if (Number.isInteger(p.birthHourIndex) && p.birthHourIndex >= -1 && p.birthHourIndex <= 11) out.birthHourIndex = p.birthHourIndex;
   if (typeof p.birthTimeUnknown === 'boolean') out.birthTimeUnknown = p.birthTimeUnknown;
   if (p.gender === '男' || p.gender === '女') out.gender = p.gender;
+  if (p.location === null) out.location = null;
   if (p.location && typeof p.location === 'object' && !Array.isArray(p.location)) {
     const l = p.location as Record<string, any>;
     const lng = Number(l.lng), lat = Number(l.lat);

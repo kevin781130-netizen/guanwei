@@ -46,9 +46,11 @@ export function providerStatus(): { id: string; label: string; configured: boole
   }));
 }
 
-async function callOpenAI(cfg: ProviderConfig, messages: ChatMessage[], stream: boolean): Promise<Response> {
+interface RequestLimits { signal?: AbortSignal; maxTokens?: number }
+async function callOpenAI(cfg: ProviderConfig, messages: ChatMessage[], stream: boolean, limits: RequestLimits = {}): Promise<Response> {
   const endpoint = cfg.endpoint || process.env.LLM_CUSTOM_ENDPOINT || 'https://api.openai.com/v1/chat/completions';
   return fetch(endpoint, {
+    signal: limits.signal,
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
@@ -61,7 +63,7 @@ async function callOpenAI(cfg: ProviderConfig, messages: ChatMessage[], stream: 
       // 温度：偏低以保证解读稳定自洽（同一盘面多次解读不互相矛盾、不编造盘面事实）；留有余地避免呆板
       temperature: Number(process.env.LLM_TEMPERATURE || 0.35),
       // 输出上限：长报告（原始解读+性格+阶段+三域+建议）约需 3-6K tokens
-      max_tokens: Number(process.env.LLM_MAX_TOKENS || 8192),
+      max_tokens: limits.maxTokens ?? Number(process.env.LLM_MAX_TOKENS || 8192),
       // 关闭思考模式：pro 模型默认思考，reasoning_content 会占满输出预算导致正文截断（finish_reason: length）
       ...(cfg.id === 'deepseek' ? { thinking: { type: 'disabled' } } : {}),
       // 强制 JSON 输出（DeepSeek/Groq/Qwen 及 OpenAI 兼容端点均支持）
@@ -70,7 +72,7 @@ async function callOpenAI(cfg: ProviderConfig, messages: ChatMessage[], stream: 
   });
 }
 
-async function callGoogle(cfg: ProviderConfig, messages: ChatMessage[], stream: boolean): Promise<Response> {
+async function callGoogle(cfg: ProviderConfig, messages: ChatMessage[], stream: boolean, limits: RequestLimits = {}): Promise<Response> {
   const model = process.env[cfg.modelEnv || ''] || cfg.defaultModel;
   const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
   // 合并 messages 为 Google 格式：system → systemInstruction，其余 → contents
@@ -80,6 +82,7 @@ async function callGoogle(cfg: ProviderConfig, messages: ChatMessage[], stream: 
     parts: [{ text: m.content }],
   }));
   return fetch(endpoint, {
+    signal: limits.signal,
     method: 'POST',
     // API Key 用 header 传递（原 ?key= 会进入 URL、代理日志与错误对象）
     headers: { 'Content-Type': 'application/json', 'x-goog-api-key': String(process.env[cfg.keyEnv] || '') },
@@ -87,7 +90,7 @@ async function callGoogle(cfg: ProviderConfig, messages: ChatMessage[], stream: 
       systemInstruction: system ? { parts: [{ text: system }] } : undefined,
       contents,
       ...(stream ? { stream: true } : {}),
-      generationConfig: { temperature: 0.8, responseMimeType: 'application/json' },
+      generationConfig: { temperature: 0.8, responseMimeType: 'application/json', ...(limits.maxTokens === undefined ? {} : { maxOutputTokens: limits.maxTokens }) },
     }),
   });
 }
@@ -110,19 +113,89 @@ async function withRetry<T>(fn: () => Promise<T>, label: string): Promise<T> {
   throw lastErr;
 }
 
-// 非流式调用：返回完整文本
-export async function chatOnce(messages: ChatMessage[]): Promise<string> {
+// Bounded non-streaming path for Oracle. Keep legacy stream and retry semantics unchanged.
+export interface BoundedChatOptions {
+  timeoutMs: number;
+  maxTokens: number;
+  maxResponseBytes: number;
+}
+
+export async function chatOnceBounded(messages: ChatMessage[], options: BoundedChatOptions): Promise<string> {
   const cfg = activeProvider();
   if (!cfg) throw new Error('AI_UNCONFIGURED');
-  const res = await withRetry(async () => {
+  // Explicit custom endpoint is mandatory for the private Oracle payload.
+  if (cfg.id === 'custom' && !process.env.LLM_CUSTOM_ENDPOINT?.trim()) throw new Error('AI_CUSTOM_ENDPOINT_REQUIRED');
+  for (const n of [options.timeoutMs, options.maxTokens, options.maxResponseBytes]) {
+    if (!Number.isSafeInteger(n) || n <= 0) throw new Error('AI_BAD_LIMITS');
+  }
+  const configured = Number(process.env.LLM_MAX_TOKENS || options.maxTokens);
+  const maxTokens = Number.isSafeInteger(configured) && configured > 0 ? Math.min(configured, options.maxTokens) : options.maxTokens;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), options.timeoutMs);
+  let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+  try {
+    const limits = { signal: controller.signal, maxTokens };
+    const res = cfg.kind === 'google' ? await callGoogle(cfg, messages, false, limits) : await callOpenAI(cfg, messages, false, limits);
+    if (!res.ok) {
+      // Do not read/log potentially sensitive or unbounded upstream error bodies.
+      void res.body?.cancel().catch(() => {});
+      throw new Error('AI_HTTP_' + res.status);
+    }
+    if (Number(res.headers.get('content-length')) > options.maxResponseBytes) {
+      void res.body?.cancel().catch(() => {});
+      throw new Error('AI_RESPONSE_TOO_LARGE');
+    }
+    reader = res.body?.getReader();
+    if (!reader) throw new Error('AI_EMPTY_RESPONSE');
+    const decoder = new TextDecoder();
+    let bytes = 0, body = '';
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      bytes += value.byteLength;
+      if (bytes > options.maxResponseBytes) throw new Error('AI_RESPONSE_TOO_LARGE');
+      body += decoder.decode(value, { stream: true });
+    }
+    body += decoder.decode();
+    let data: any;
+    try { data = JSON.parse(body); } catch { throw new Error('AI_INVALID_RESPONSE'); }
+    const text = cfg.kind === 'google'
+      ? data?.candidates?.[0]?.content?.parts?.map((p: any) => typeof p.text === 'string' ? p.text : '').join('')
+      : data?.choices?.[0]?.message?.content;
+    if (typeof text !== 'string' || !text.trim()) throw new Error('AI_EMPTY_RESPONSE');
+    return text;
+  } catch (error) {
+    if (controller.signal.aborted) throw new Error('AI_TIMEOUT');
+    throw error;
+  } finally {
+    clearTimeout(timer);
+    controller.abort();
+    if (reader) {
+      void reader.cancel().catch(() => {});
+      reader.releaseLock();
+    }
+  }
+}
+
+// 非流式调用：返回完整文本
+export async function chatOnce(messages: ChatMessage[], options: { retry?: boolean } = {}): Promise<string> {
+  const cfg = activeProvider();
+  if (!cfg) throw new Error('AI_UNCONFIGURED');
+  const request = async () => {
     const r0 = cfg.kind === 'google' ? await callGoogle(cfg, messages, false) : await callOpenAI(cfg, messages, false);
     if (!r0.ok) {
-      const body = await r0.text().catch(() => '');
-      console.error('[llm] HTTP ' + r0.status + ' 响应体:', body.slice(0, 500));
+      if (options.retry !== false) {
+        const body = await r0.text().catch(() => '');
+        console.error('[llm] HTTP ' + r0.status + ' 响应体:', body.slice(0, 500));
+      } else {
+        await r0.body?.cancel().catch(() => {});
+        console.error('[llm] HTTP ' + r0.status);
+      }
       throw new Error('AI_HTTP_' + r0.status);
     }
     return r0;
-  }, 'chatOnce');
+  };
+  const res = options.retry === false ? await request() : await withRetry(request, 'chatOnce');
   const data = await res.json();
   if (cfg.kind === 'google') {
     const text = data?.candidates?.[0]?.content?.parts?.map((p: any) => p.text).join('') ?? '';

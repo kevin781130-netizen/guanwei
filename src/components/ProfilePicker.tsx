@@ -14,7 +14,7 @@ export default function ProfilePicker({ onPick, onPicked }: Props) {
   if (!user) return null;
   const items = [
     { value: 'primary', label: '主档案 · ' + (user.profile.birthDate || '未录') },
-    ...user.samples.map(s => ({ value: s.id, label: s.name + ' · ' + (s.profile.birthDate || '未录') })),
+    ...user.samples.map(s => ({ value: s.id, rawLabel: true, label: s.name + ' · ' + (s.profile.birthDate || '未录') })),
   ];
   if (items.length <= 1) return null;
   const pick = (v: string) => {

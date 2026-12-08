@@ -2,6 +2,7 @@
 import { GUA_LOOKUP, BAGUA, type GuaEntry } from '../data/gua64';
 import { ZHI, mod } from '../data/ganzhi';
 import { Solar } from 'lunar-typescript';
+import { civilClock } from './civilClock';
 import type { MeihuaInput, MeihuaResult } from '../types';
 
 // 八卦 0-7 编码（自下而上，阳1阴0）
@@ -16,9 +17,9 @@ function guaFromYao(yao: number[]): GuaEntry | null {
 
 export function meihuaCalc(input: MeihuaInput): MeihuaResult {
   let upper: number, lower: number, move: number;
+  const clock = input.mode === 'time' ? civilClock(input.now || new Date(), input.clockBasis) : null;
   if (input.mode === 'time') {
-    const d = input.now || new Date();
-    const y = d.getFullYear(), m = d.getMonth() + 1, day = d.getDate(), h = d.getHours();
+    const { y, m, d: day, h } = clock!;
     const hourIndex = Math.floor(((h + 1) % 24) / 2) + 1;
     // 传统邵雍法：年支数 + 农历月 + 农历日（2026-08-20 修正：原误用公历月日）
     const lunar = Solar.fromYmdHms(y, m, day, h, 0, 0).getLunar();
@@ -63,8 +64,8 @@ export function meihuaCalc(input: MeihuaInput): MeihuaResult {
   let yongWangShuai: MeihuaResult['yongWangShuai'];
   let wangShuaiNote: string | undefined;
   if (input.mode === 'time') {
-    const d = input.now || new Date();
-    const lunar = Solar.fromYmdHms(d.getFullYear(), d.getMonth() + 1, d.getDate(), d.getHours(), 0, 0).getLunar();
+    const { y, m, d, h } = clock!;
+    const lunar = Solar.fromYmdHms(y, m, d, h, 0, 0).getLunar();
     // 月支五行（农历月：寅=正月...丑=腊月）
     const ZHI2 = ['寅', '卯', '辰', '巳', '午', '未', '申', '酉', '戌', '亥', '子', '丑'];
     const lm = Math.abs(lunar.getMonth());

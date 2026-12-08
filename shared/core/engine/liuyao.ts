@@ -10,7 +10,7 @@ const ZHI = ['子', '丑', '寅', '卯', '辰', '巳', '午', '未', '申', '酉
 const mod = (a: number, n: number) => ((a % n) + n) % n;
 
 // 起卦日期信息（可选）：日干支/月支 → 六神/月破/旬空
-export interface LiuyaoDateInfo { y: number; m: number; d: number }
+export interface LiuyaoDateInfo { y: number; m: number; d: number; h?: number; min?: number; sec?: number; ms?: number }
 
 const BIT_TO_BA: Record<number, number> = { 7: 1, 6: 2, 5: 3, 4: 4, 3: 5, 2: 6, 1: 7, 0: 8 };
 
@@ -29,7 +29,9 @@ export function liuyaoCalc(rng: () => number = Math.random, date?: LiuyaoDateInf
   const yao: number[] = [];
   const names: { v: number; nm: string; backs: number }[] = [];
   for (let i = 0; i < 6; i++) {
-    const backs = Math.floor(rng() * 4); // 0-3
+    // 一次均匀抽样对应三枚独立公平铜钱的 8 种等概率组合。
+    // 保留原有背数/阴阳映射及每爻一次 rng 调用；背数概率为 1:3:3:1。
+    const backs = [0, 1, 1, 2, 1, 2, 2, 3][Math.floor(rng() * 8)];
     let v: number, nm: string;
     if (backs === 0) { v = 0; nm = '老阴'; }
     else if (backs === 1) { v = 1; nm = '少阳'; }
@@ -61,7 +63,7 @@ export function liuyaoCalc(rng: () => number = Math.random, date?: LiuyaoDateInf
       // 日干支（历元 +55）与月支
       const dIdx = mod(daysSince(date.y, date.m, date.d) + 55, 60);
       const dayGZ = GAN[dIdx % 10] + ZHI[dIdx % 12];
-      const monthZhi = ZHI[mod(2 + monthBranchOf(date.y, date.m, date.d, 12), 12)];
+      const monthZhi = ZHI[mod(2 + monthBranchOf(date.y, date.m, date.d, date.h ?? 12, date.min, date.sec, date.ms), 12)];
       // 六神（日干起，初爻→上爻）
       const shenSeq = SHEN_LIU[dayGZ[0]] || [];
       // 月破：月支之冲（±6）

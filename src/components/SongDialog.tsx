@@ -5,14 +5,14 @@ import type { ReactNode, CSSProperties } from 'react';
 interface DialogState {
   open: boolean;
   title: string;
-  message: string;
+  message: ReactNode;
   confirmText: string;
   danger: boolean;
   resolve: ((ok: boolean) => void) | null;
 }
 
 const DialogContext = createContext<{
-  confirm: (message: string, opts?: { title?: string; confirmText?: string; danger?: boolean }) => Promise<boolean>;
+  confirm: (message: ReactNode, opts?: { title?: string; confirmText?: string; danger?: boolean }) => Promise<boolean>;
 }>({ confirm: async () => false });
 
 export function useConfirm() {
@@ -22,7 +22,7 @@ export function useConfirm() {
 export function SongDialogProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<DialogState>({ open: false, title: '', message: '', confirmText: '确 定', danger: false, resolve: null });
 
-  const confirm = useCallback((message: string, opts?: { title?: string; confirmText?: string; danger?: boolean }) => {
+  const confirm = useCallback((message: ReactNode, opts?: { title?: string; confirmText?: string; danger?: boolean }) => {
     return new Promise<boolean>(resolve => {
       setState({
         open: true,

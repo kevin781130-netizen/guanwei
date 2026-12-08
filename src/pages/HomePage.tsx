@@ -54,6 +54,7 @@ export default function HomePage() {
               入九术之门
             </SealButton>
             <SealButton to="/art/bazi" ghost>先问八字</SealButton>
+            <SealButton to="/oracle" ghost>开启神谕仪式</SealButton>
           </div>
           <ScrollHint />
           <div className="hero-vert" aria-hidden="true">
@@ -139,7 +140,7 @@ export default function HomePage() {
 }
 // 登录用户：按出生日期算太阳星座（真太阳时校正时辰由档案时辰决定）
 function useUserFortune(now: Date, user: ReturnType<typeof currentUser>) {
-  if (!user) return dailyFortune(now);
+  if (!user || user.profileSaved === false) return dailyFortune(now);
   try {
     const [y, m, d] = user.profile.birthDate.split('-').map(Number);
     const [bh, bm] = (user.profile.birthTime || '12:00').split(':').map(Number);

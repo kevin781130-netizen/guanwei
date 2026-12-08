@@ -13,6 +13,7 @@ import { currentUser, addSampleProfile } from '@/utils/userStore';
 import { analyzeQuestionFit } from '@core/engine/questionFit';
 import type { UserProfile } from '@/utils/userStore';
 import { useEffect, useRef, useState } from 'react';
+import { useLocale, translateText } from '@/i18n/locale';
 
 
 const PANEL_META: Record<string, { panelTitle: string; btn: string; btnSmall: string }> = {
@@ -45,6 +46,7 @@ function aiErrorHint(code: string): string | null {
 }
 
 export default function ModulePage() {
+  const { locale } = useLocale();
   const { artId } = useParams<{ artId: string }>();
   const art = artId ? artById(artId) : undefined;
   const { status, result, divineId, errorMsg: divineError, divine, reset } = useDivine();
@@ -69,11 +71,11 @@ export default function ModulePage() {
     // 游客不允许：未登录直接提示
     const user = currentUser();
     if (!user) {
-      alert('请先入馆（登录）再起占');
+      alert(translateText('请先入馆（登录）再起占', locale));
       return;
     }
     divine(async () => {
-      const r = await apiDivine(user.username, art?.id || '', inputs, profile || user.profile, q.trim() || undefined, profileId || 'main');
+      const r = await apiDivine(user.username, art?.id || '', inputs, profile || (user.profileSaved === false ? undefined : user.profile), q.trim() || undefined, profileId || 'main');
       return { resultRaw: r.resultRaw, divineId: r.divineId };
     });
   };
@@ -83,7 +85,7 @@ export default function ModulePage() {
     const lines = [
       '# ' + (rep.title || '观微解读报告'),
       '',
-      '> 术别：' + artName + '　·　' + new Date().toLocaleString('zh-CN'),
+      '> 术别：' + artName + '　·　' + new Date().toLocaleString(locale),
       '',
       '## 总述',
       '',
@@ -108,11 +110,11 @@ export default function ModulePage() {
       '---',
       rep.disclaimer || '',
     ].filter(Boolean);
-    const blob = new Blob(['\uFEFF' + lines.join('\n')], { type: 'text/markdown;charset=utf-8' });
+    const blob = new Blob(['\uFEFF' + translateText(lines.join('\n'), locale)], { type: 'text/markdown;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = (rep.title || '观微报告') + '.md';
+    a.download = translateText(rep.title || '观微报告', locale) + '.md';
     a.click();
     URL.revokeObjectURL(url);
   };
@@ -179,6 +181,12 @@ export default function ModulePage() {
     );
   }
 
+  if (isProfileArt && currentUser()?.profileSaved === false) {
+    return <div className="wrap page-compact"><section className="altar-panel">
+      <h2>请先完成主档案</h2><p>出生资料尚未确认，暂不开启命盘。请返回入馆页保存有效资料。</p>
+      <Link className="btn-seal" to="/auth">前往主档案</Link>
+    </section></div>;
+  }
   const pair = artPairOf(art.id);
   const meta = PANEL_META[art.id];
   const PairPanel = pair?.Panel;

@@ -4,6 +4,7 @@ import { Link, useLocation } from 'react-router-dom';
 import { currentUser, logout } from '@/utils/userStore';
 import { useState } from 'react';
 import { ARTS } from '@/data/arts';
+import { useLocale } from '@/i18n/locale';
 
 // 九术分类（参考「青囊」术数推演下拉的分组方式）
 const ART_GROUPS: { name: string; arts: string[] }[] = [
@@ -41,14 +42,24 @@ export default function SiteNav() {
         <nav className="nav-links" aria-label="主导航">
           <Link to="/" className={pathname === '/' && !isArt ? 'active' : ''}>首页</Link>
           <ArtsDropdown active={isArt} />
+          <Link to="/oracle" className={pathname.startsWith('/oracle') ? 'active' : ''}>神谕之殿</Link>
           <Link to="/classics" className={isActive('classics') ? 'active' : ''}>古籍</Link>
           <Link to="/academy" className={isActive('academy') ? 'active' : ''}>学馆</Link>
           <Link to="/about" className={isActive('about') ? 'active' : ''}>缘起</Link>
         </nav>
-        <UserArea />
+        <div className="nav-preferences"><LanguageSwitch /><UserArea /></div>
       </div>
     </header>
   );
+}
+
+function LanguageSwitch() {
+  const { locale, setLocale } = useLocale();
+  return <select className="locale-switch" aria-label="语言" value={locale}
+    onChange={event => setLocale(event.target.value === 'zh-CN' ? 'zh-CN' : 'zh-TW')}>
+    <option value="zh-TW" translate="no">繁體中文</option>
+    <option value="zh-CN" translate="no">简体中文</option>
+  </select>;
 }
 
 // 九术分类下拉（hover 展开）
@@ -83,8 +94,8 @@ function UserArea() {
   return (
     <div className="has-sub user-menu">
       <button className="user-chip" onClick={() => {}}>
-        <span className="user-seal">{user.username.slice(0, 1)}</span>
-        <span className="user-name">{shortName}</span>
+        <span className="user-seal" translate="no">{user.username.slice(0, 1)}</span>
+        <span className="user-name" translate="no">{shortName}</span>
         <span className="user-caret"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg></span>
       </button>
       <div className="sub-menu" style={{ right: 0, left: 'auto', transform: 'none' }}>

@@ -3,6 +3,7 @@
 import { GAN, ZHI, WUXING, NAYIN, mod, jiaziIndex } from '../data/ganzhi';
 import { daysSince, monthBranchOf, getJieQiTableExact, beijingMs } from './calendar';
 import { trueSolarTime, shiftedDate, isChinaDST } from './trueSolarTime';
+import { civilClock, STANDARD_CLOCK } from './civilClock';
 import type { BaziInput, BaziResult } from '../types';
 
 const MONTH_NAMES: Record<number, string> = { 0: '寅月', 1: '卯月', 2: '辰月', 3: '巳月', 4: '午月', 5: '未月', 6: '申月', 7: '酉月', 8: '戌月', 9: '亥月', 10: '子月', 11: '丑月' };
@@ -44,6 +45,8 @@ const WX_ORDER = ['木', '火', '土', '金', '水'];
 export function baziCalc(input: BaziInput): BaziResult {
   let { y, m, d, hourIndex } = input;
   const gender = input.gender;
+  // Solar terms use the original birth instant, not the longitude-corrected day pillar.
+  const [birthY, birthM, birthD] = [y, m, d];
   // 时辰未知：hourIndex < 0（或缺失）→ 不排时柱，年月日三柱照排，大运/起运不受影响
   const hourUnknown = hourIndex === undefined || hourIndex === null || hourIndex < 0;
 
@@ -71,7 +74,7 @@ export function baziCalc(input: BaziInput): BaziResult {
       [y, m, d] = shiftedDate(y, m, d, trueSolar.dateOffset);
     }
     if (input.time) stdMin = Math.round(trueSolar.beijingHours * 60); // 回拨后的北京标准时刻（分钟）
-    else stdMin -= isChinaDST(y, m, d) ? 60 : 0;                       // DST 期钟表时→标准时
+    else stdMin -= isChinaDST(birthY, birthM, birthD, th0, tm0) ? 60 : 0;                       // DST 期钟表时→标准时
   }
   const hour = Math.floor(stdMin / 60);
   const min = stdMin % 60;
@@ -79,21 +82,21 @@ export function baziCalc(input: BaziInput): BaziResult {
   // 2. 年柱（立春为界）
   // 注意：getJieQiTableExact(yy) 返回的是「农历年」节气表，冬至后的立春可能落在公历次年
   // （如 2023 表中含 2024-02-04 立春）——取立春发生的公历年份定年柱，不能用表格年份 yy
-  const t = beijingMs(y, m, d, hour, min);
+  const t = beijingMs(birthY, birthM, birthD, hour, min);
   let lichunBest = -Infinity;
   let lichunYear = y - 1;
   for (const yy of [y - 1, y, y + 1]) {
     for (const jq of getJieQiTableExact(yy)) {
       if (jq.name === '立春') {
         const tt = jq.time.getTime();
-        if (tt <= t && tt > lichunBest) { lichunBest = tt; lichunYear = jq.time.getFullYear(); }
+        if (tt <= t && tt > lichunBest) { lichunBest = tt; lichunYear = civilClock(jq.time, STANDARD_CLOCK).y; }
       }
     }
   }
   const yearGZ = ganzhiYear(lichunYear);
 
   // 3. 月柱（精确节气定月支 + 五虎遁）
-  const mb = monthBranchOf(y, m, d, hour, min);
+  const mb = monthBranchOf(birthY, birthM, birthD, hour, min);
   const ygIdx = GAN.indexOf(yearGZ[0] as any);
   const mgIdx = mod((ygIdx % 5) * 2 + 2 + mb, 10);
   const monthGZ = GAN[mgIdx] + ZHI[mod(2 + mb, 12)];
@@ -233,15 +236,16 @@ export function baziCalc(input: BaziInput): BaziResult {
 
   // ─── 11. 流年（当前年）───
   // 流年以立春为界（2026-09 修 P2）：1/1~立春之间仍属上一年干支
-  const nowT = Date.now();
-  let nowYear = new Date().getFullYear();
+  const reference = input.referenceAt === undefined ? new Date() : new Date(input.referenceAt);
+  const nowT = reference.getTime();
+  let nowYear = civilClock(reference, STANDARD_CLOCK).y;
   {
     let best = -Infinity, bestYear = nowYear;
     for (const yy of [nowYear - 1, nowYear, nowYear + 1]) {
       for (const jq of getJieQiTableExact(yy)) {
         if (jq.name !== '立春') continue;
         const tt = jq.time.getTime();
-        if (tt <= nowT && tt > best) { best = tt; bestYear = jq.time.getFullYear(); }
+        if (tt <= nowT && tt > best) { best = tt; bestYear = civilClock(jq.time, STANDARD_CLOCK).y; }
       }
     }
     nowYear = bestYear;

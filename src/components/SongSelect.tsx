@@ -1,7 +1,7 @@
 // SongSelect：宋式自定义下拉（替代系统 select）
 import { useEffect, useRef, useState } from 'react';
 
-export interface SongOption { value: string; label: string }
+export interface SongOption { value: string; label: string; rawLabel?: boolean }
 
 interface Props {
   value: string;
@@ -37,7 +37,7 @@ export default function SongSelect({ value, options, onChange, placeholder = '�
         aria-haspopup="listbox"
         aria-expanded={open}
       >
-        <span>{sel ? sel.label : placeholder}</span>
+        <span translate={sel?.rawLabel ? 'no' : undefined}>{sel ? sel.label : placeholder}</span>
         <svg className="chev" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
           <path d="m6 9 6 6 6-6" />
         </svg>
@@ -47,6 +47,7 @@ export default function SongSelect({ value, options, onChange, placeholder = '�
           {options.map(o => (
             <button
               key={o.value}
+              translate={o.rawLabel ? 'no' : undefined}
               type="button"
               className={o.value === value ? 'sel' : ''}
               onClick={() => { onChange(o.value); setOpen(false); }}

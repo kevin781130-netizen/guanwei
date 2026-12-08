@@ -1,5 +1,6 @@
 // SongSearchSelect：可搜索的自定义下拉（自有 UI，替代系统 select）
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { matchesChinese } from '@/i18n/locale';
 
 interface Props {
   value: string;
@@ -34,7 +35,7 @@ export default function SongSearchSelect({ value, options, onChange, placeholder
   const filtered = useMemo(() => {
     const q = query.trim();
     if (!q) return options;
-    return options.filter(o => o.label.includes(q));
+    return options.filter(o => matchesChinese(o.label, q));
   }, [options, query]);
 
   const sel = options.find(o => o.value === value);
@@ -70,7 +71,7 @@ export default function SongSearchSelect({ value, options, onChange, placeholder
             ))}
             {filtered.length === 0 && (allowCustom && query.trim() ? (
               <button type="button" className="ss-custom" onClick={() => { onChange(query.trim()); setOpen(false); setQuery(''); }}>
-                取「{query.trim()}」为区县（以城坐标计）
+                取「<span translate="no">{query.trim()}</span>」为区县（以城坐标计）
               </button>
             ) : <div className="ss-empty">无契合之项</div>)}
           </div>

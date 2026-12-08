@@ -1,10 +1,10 @@
 // 入馆页：注册/登录 + 档案管理（列表/编辑/切换主档案/删除）
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import { apiDivineHistory, apiDivineDetail, apiDivineDelete, downloadReport } from '@/services/api';
 import ReportView from '@/components/ReportView';
 import {
-  register, login, logout, currentUser, updateProfile,
+  authenticateOnline, savePrimaryProfileOnline, sessionToken, logout, currentUser,
   updateSampleProfile, removeSampleProfile, promoteSampleProfile,
   type UserProfile, type NamedProfile,
 } from '@/utils/userStore';
@@ -12,8 +12,10 @@ import { useConfirm } from '@/components/SongDialog';
 import { syncRecordsFromServer } from '@/utils/recordStore';
 import { syncProfileToServer } from '@/utils/userStore';
 import ProfileForm from '@/components/ProfileForm';
+import { useLocale } from '@/i18n/locale';
 export default function AuthPage() {
   const navigate = useNavigate();
+  const { locale } = useLocale();
   const confirm = useConfirm();
   const [, tick] = useState(0);
   const refresh = () => tick(x => x + 1);
@@ -24,26 +26,48 @@ export default function AuthPage() {
   const [msg, setMsg] = useState('');
   const [msgOk, setMsgOk] = useState(false);
   // 编辑态：{ type: 'primary' } 或 { type: 'sample', id }
-  const [editing, setEditing] = useState<{ type: 'primary' } | { type: 'sample'; id: string } | null>(null); // 默认列表态
+  const [editing, setEditing] = useState<{ type: 'primary' } | { type: 'sample'; id: string } | null>(() => user?.profileSaved === false && sessionToken() ? { type: 'primary' } : null);
 
-  const submit = () => {
-    const r = mode === 'register' ? register(username, password) : login(username, password);
-    setMsg(r.message);
-    setMsgOk(r.ok);
-    if (r.ok) {
-      setMode('profile');
-      setEditing({ type: 'primary' });
-      navigate('/auth');
-      syncRecordsFromServer().catch(() => {});
-      if (r.user) syncProfileToServer(r.user.username, r.user.profile, r.user.samples).catch(() => {});
+  const [busy, setBusy] = useState(false);
+  const [profileDraft, setProfileDraft] = useState<UserProfile | null>(null);
+  const authRequest = useRef<AbortController | null>(null);
+  useEffect(() => () => authRequest.current?.abort(), []);
+  const submit = async () => {
+    if (busy || authRequest.current || mode === 'profile') return;
+    const controller = new AbortController();
+    authRequest.current = controller;
+    setBusy(true); setMsg('');
+    try {
+      const r = await authenticateOnline(mode, username, password, controller.signal);
+      if (controller.signal.aborted) return;
+      setMsg(r.message); setMsgOk(r.ok);
+      if (r.ok) {
+        setPassword('');
+        setMode('profile');
+        setProfileDraft(null);
+        setEditing(r.user?.profileSaved === false ? { type: 'primary' } : null);
+        navigate('/auth');
+        syncRecordsFromServer().catch(() => {});
+      }
+    } finally {
+      authRequest.current = null;
+      if (!controller.signal.aborted) setBusy(false);
     }
+  };
+
+  const finishProfile = async () => {
+    if (!user || !editing || busy) return;
+    if (editing.type === 'sample') { setEditing(null); refresh(); return; }
+    setBusy(true);
+    const r = await savePrimaryProfileOnline(profileDraft || user.profile);
+    setBusy(false); setMsg(r.message); setMsgOk(r.ok);
+    if (r.ok) { setProfileDraft(null); setEditing(null); refresh(); }
   };
 
   const saveProfile = (p: UserProfile) => {
     if (!user) return;
     if (editing?.type === 'primary') {
-      const u = updateProfile(p);
-      if (u) { setMsg('主档案已存'); setMsgOk(true); syncProfileToServer(u.username, u.profile, u.samples).catch(() => {}); }
+      setProfileDraft(p);
     } else if (editing?.type === 'sample') {
       const u = updateSampleProfile(editing.id, p);
       if (u) { setMsg('示例档案已存'); setMsgOk(true); syncProfileToServer(u.username, u.profile, u.samples).catch(() => {}); }
@@ -86,19 +110,19 @@ export default function AuthPage() {
         <div className="section-eyebrow">入馆 · Gate</div>
         <h2 className="section-title" style={{ marginTop: '.8rem' }}>观微入馆</h2>
         <p className="section-note">录生辰档案，每日星运可依君而示；占问留痕，各归其馆。</p>
-        <div className="altar-panel" style={{ position: 'static', marginTop: 'var(--sp-4)' }}>
+        <form className="altar-panel" style={{ position: 'static', marginTop: 'var(--sp-4)' }} onSubmit={event => { event.preventDefault(); void submit(); }}>
           <div className="btn-row" style={{ marginBottom: 'var(--sp-3)' }}>
-            <button className={"btn-seal " + (mode === 'register' ? '' : 'btn-ghost')} style={{ fontSize: '.9rem', padding: '.45rem 1.2rem' }} onClick={() => setMode('register')}>注 册</button>
-            <button className={"btn-seal " + (mode === 'login' ? '' : 'btn-ghost')} style={{ fontSize: '.9rem', padding: '.45rem 1.2rem' }} onClick={() => setMode('login')}>登 录</button>
+            <button type="button" className={"btn-seal " + (mode === 'register' ? '' : 'btn-ghost')} style={{ fontSize: '.9rem', padding: '.45rem 1.2rem' }} disabled={busy} onClick={() => { setMode('register'); setMsg(''); }}>注 册</button>
+            <button type="button" className={"btn-seal " + (mode === 'login' ? '' : 'btn-ghost')} style={{ fontSize: '.9rem', padding: '.45rem 1.2rem' }} disabled={busy} onClick={() => { setMode('login'); setMsg(''); }}>登 录</button>
           </div>
-          <div className="field"><label>名号</label><input className="input-line" placeholder="取一雅号" value={username} onChange={e => setUsername(e.target.value)} /></div>
-          <div className="field"><label>密语</label><input className="input-line" type="password" placeholder="四字以上" value={password} onChange={e => setPassword(e.target.value)} /></div>
+          <div className="field"><label htmlFor="auth-username">名号</label><input id="auth-username" autoComplete="username" maxLength={24} disabled={busy} className="input-line" placeholder="取一雅号" value={username} onChange={e => setUsername(e.target.value)} /></div>
+          <div className="field"><label htmlFor="auth-password">密语</label><input id="auth-password" autoComplete={mode === 'register' ? 'new-password' : 'current-password'} disabled={busy} className="input-line" type="password" placeholder={mode === 'register' ? '至少八位' : '请输入密语'} value={password} onChange={e => setPassword(e.target.value)} /></div>
           <p className="muted" style={{ fontSize: '.78rem', marginTop: '-.4rem' }}>
-            本地档案仅作离线体验：口令只在本机校验（未上传服务端），<b>不具备真正的保密能力</b>；请勿在本地档案中填写敏感信息。
+            注册与登录须由服务端确认。注册密语至少八位；请使用专用测试账号及虚构出生资料。
           </p>
-          <button className="btn-divine" onClick={submit}>{mode === 'register' ? '入 馆' : '入 座'}</button>
-          {msg && <p className={"mt-3 " + (msgOk ? 'tag-cool' : 'tag-hot')}>{msg}</p>}
-        </div>
+          <button type="submit" className="btn-divine" disabled={busy}>{busy ? '验证中…' : mode === 'register' ? '入 馆' : '入 座'}</button>
+          {msg && <p role={msgOk ? 'status' : 'alert'} className={"mt-3 " + (msgOk ? 'tag-cool' : 'tag-hot')}>{msg}</p>}
+        </form>
       </div>
     );
   }
@@ -108,26 +132,29 @@ export default function AuthPage() {
     const target: NamedProfile | null = editing.type === 'sample'
       ? (user.samples.find(s => s.id === editing.id) || null)
       : null;
-    const title = editing.type === 'primary' ? '主档案（默认账号档案）' : '示例档案 · ' + (target?.name || '');
+    const title = editing.type === 'primary' ? '主档案（默认账号档案）' : <>示例档案 · <span translate="no">{target?.name || ''}</span></>;
     return (
       <div className="wrap page-compact" style={{ paddingBottom: 'var(--sp-6)', maxWidth: 640 }}>
         <div className="mh-row" style={{ marginBottom: 'var(--sp-3)' }}>
-          <button className="back-link" onClick={() => { setEditing(null); refresh(); }}>‹ 返档案列表</button>
+          <button className="back-link" disabled={busy} onClick={() => { setProfileDraft(null); setEditing(null); refresh(); }}>‹ 返档案列表</button>
           <h2 className="page-title-compact">编 辑 · {title}</h2>
         </div>
         <div className="altar-panel" style={{ position: 'static', marginTop: 'var(--sp-4)' }}>
-          <ProfileForm initial={editing.type === 'primary' ? user.profile : target!.profile} onChange={saveProfile} />
+          {editing.type === 'primary' && user.profileSaved === false && <p role="status" className="muted">请核对出生资料。初始值仅为表单示例，保存成功后才可用于命盘。</p>}
+          <fieldset disabled={busy} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
+            <ProfileForm initial={editing.type === 'primary' ? user.profile : target?.profile || user.profile} onChange={saveProfile} />
+          </fieldset>
           <div className="btn-row mt-4">
-            <button className="btn-seal" style={{ fontSize: '.85rem', padding: '.45rem 1.2rem' }} onClick={() => { setEditing(null); refresh(); }}>存 档 完 成</button>
+            <button className="btn-seal" style={{ fontSize: '.85rem', padding: '.45rem 1.2rem' }} disabled={busy} onClick={() => void finishProfile()}>{busy ? '保存中…' : '存 档 完 成'}</button>
             {editing.type === 'sample' && target && (
               <button className="btn-seal btn-ghost" style={{ fontSize: '.85rem', padding: '.45rem 1.2rem' }} onClick={async () => {
-                const ok = await confirm('以「' + target.name + '」为主档案？原主档案将转示例。', { title: '慎问', confirmText: '设 为 主' });
-                if (ok) { promoteSampleProfile(target.id); setEditing({ type: 'primary' }); refresh(); }
+                const ok = await confirm(<>以「<span translate="no">{target.name}</span>」为主档案？原主档案将转示例。</>, { title: '慎问', confirmText: '设 为 主' });
+                if (ok) { promoteSampleProfile(target.id); setProfileDraft(null); setEditing({ type: 'primary' }); refresh(); }
               }}>设为主档案</button>
             )}
             {editing.type === 'sample' && target && (
               <button className="btn-seal btn-ghost" style={{ fontSize: '.85rem', padding: '.45rem 1.2rem' }} onClick={async () => {
-                const ok = await confirm('除「' + target.name + '」此档？', { title: '慎问', confirmText: '除 之', danger: true });
+                const ok = await confirm(<>除「<span translate="no">{target.name}</span>」此档？</>, { title: '慎问', confirmText: '除 之', danger: true });
                 if (ok) { removeSampleProfile(target.id); setEditing(null); refresh(); }
               }}>删 此 档</button>
             )}
@@ -142,14 +169,16 @@ export default function AuthPage() {
   return (
     <div className="wrap page-compact" style={{ paddingBottom: 'var(--sp-6)', maxWidth: 760 }}>
       <div className="section-eyebrow">入馆 · 档案</div>
-      <h2 className="section-title" style={{ marginTop: '.8rem' }}>吾之档案 · {user.username}</h2>
+      <h2 className="section-title" style={{ marginTop: '.8rem' }}>吾之档案 · <span translate="no">{user.username}</span></h2>
       <p className="section-note">主档案唯一（默认账号档案）；其余为示例档案，皆可编辑、切换。</p>
 
-      <div className="profile-card primary" onClick={() => setEditing({ type: 'primary' })} role="button" tabIndex={0}>
+      {(!sessionToken() || !!user.passHash) && <p role="status" className="muted">旧版会话请重新登录，由服务端确认账号和档案；若原账号仅存在于本机，请改用注册。 <button type="button" onClick={() => { logout(); setUsername(user.username); setPassword(''); setMode('login'); setEditing(null); setMsg(''); refresh(); }}>重新登录</button></p>}
+      {user.profileSaved === false && <p role="status" className="muted">主档案尚未保存，请先完成出生资料。</p>}
+      <div className="profile-card primary" onClick={() => { setProfileDraft(null); setEditing({ type: 'primary' }); }} role="button" tabIndex={0}>
         <div className="pc-badge">主</div>
         <div className="pc-body">
-          <div className="pc-title">主档案 · {user.username}</div>
-          <div className="pc-info">{profileLine(user.profile)}</div>
+          <div className="pc-title">主档案 · <span translate="no">{user.username}</span></div>
+          <div className="pc-info">{user.profileSaved === false ? '尚未建档' : profileLine(user.profile)}</div>
         </div>
         <div className="pc-action">编 辑 ›</div>
       </div>
@@ -165,7 +194,7 @@ export default function AuthPage() {
             <div className="profile-card" key={s.id} onClick={() => setEditing({ type: 'sample', id: s.id })} role="button" tabIndex={0}>
               <div className="pc-badge sample">示</div>
               <div className="pc-body">
-                <div className="pc-title">{s.name}</div>
+                <div className="pc-title" translate="no">{s.name}</div>
                 <div className="pc-info">{profileLine(s.profile)}</div>
               </div>
               <div className="pc-action">编 辑 ›</div>
@@ -175,7 +204,7 @@ export default function AuthPage() {
       )}
 
       {/* 占卜历史（起占自动入库；可查看详情、可删除） */}
-      <h3 className="panel-title" style={{ marginTop: 'var(--sp-6)' }}>占卜历史 · {user.username}</h3>
+      <h3 className="panel-title" style={{ marginTop: 'var(--sp-6)' }}>占卜历史 · <span translate="no">{user.username}</span></h3>
       {!histLoaded ? (
         <p className="tiny muted" style={{ marginTop: 'var(--sp-2)' }}>载录中……</p>
       ) : history.length === 0 ? (
@@ -189,9 +218,9 @@ export default function AuthPage() {
             <div className="profile-card" key={h.divineId} style={{ cursor: 'pointer' }} onClick={() => openDetail(h.divineId)} role="button" tabIndex={0}>
               <div className="pc-badge sample">{artNameOf(h.artId)}</div>
               <div className="pc-body">
-                <div className="pc-title">{h.question || '（未书，心念已至）'}</div>
+                <div className="pc-title">{h.question ? <span translate="no">{h.question}</span> : '（未书，心念已至）'}</div>
                 <div className="pc-info">
-                  {new Date(h.createdAt).toLocaleString('zh-CN')}
+                  {new Date(h.createdAt).toLocaleString(locale)}
                   {' · ' + (h.hasReport ? '已有 AI 报告' : h.status === 'ai_poor' ? 'AI 未成' : '仅排盘')}
                 </div>
               </div>
@@ -210,8 +239,8 @@ export default function AuthPage() {
               <button className="btn-seal btn-ghost" style={{ fontSize: '.78rem', padding: '.3rem .9rem' }} onClick={() => setHistDetail(null)}>关 闭</button>
             </div>
             <p className="tiny muted" style={{ marginBottom: 'var(--sp-3)' }}>
-              {artNameOf(String(histDetail.artId || ''))} · {new Date(Number(histDetail.createdAt)).toLocaleString('zh-CN')}
-              {histDetail.question ? ' · 所问：' + String(histDetail.question) : ''}
+              {artNameOf(String(histDetail.artId || ''))} · {new Date(Number(histDetail.createdAt)).toLocaleString(locale)}
+              {histDetail.question ? <> · 所问：<span translate="no">{String(histDetail.question)}</span></> : ''}
             </p>
             {histDetail.report ? (
               <ReportView report={histDetail.report as any} artName={artNameOf(String(histDetail.artId || ''))} onExport={() => downloadReport(histDetail.report as any, artNameOf(String(histDetail.artId || '')), String(histDetail.question || ''))} />

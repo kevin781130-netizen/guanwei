@@ -1,5 +1,7 @@
 // 问题适配性分析：识别问题域 → 对照九术适配矩阵 → 判定适合度与建议
 
+import { normalizeQuestionKeywords } from './questionKeywords.js';
+
 export type QuestionDomain =
   | 'timing' | 'direction' | 'lost' | 'decision' | 'love'
   | 'career' | 'wealth' | 'health' | 'person' | 'mind' | 'general';
@@ -39,7 +41,7 @@ const FIT_MATRIX: Record<string, Partial<Record<QuestionDomain, boolean | 'parti
 };
 
 export function detectDomain(question: string): { domain: QuestionDomain; label: string } {
-  const q = question || '';
+  const q = normalizeQuestionKeywords(question || '');
   // 最长关键词优先（更具体的语义胜出，如「人生方向」优先于「往哪」）
   let best: { domain: QuestionDomain; label: string; len: number } | null = null;
   for (const d of DOMAIN_KEYWORDS) {
