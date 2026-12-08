@@ -22,7 +22,7 @@ Status: `ENGINEERING_AUDIT_COMPLETE_PENDING_LOCAL_AND_CLOUDFLARE_RUNTIME_ACCEPTA
 | Workers CPU per HTTP request | 10 ms | Must measure real scrypt registration/login and each chart engine; do not assume CPU headroom |
 | Workers daily requests | 100,000/day | Add request-volume and abuse monitoring |
 | Workers memory | 128 MB/isolate | Measure cold start and concurrent SSE/report memory |
-| Worker script size | 3 MB on Free | Wrangler dry-run bundle size must be measured |
+| Worker script size | 64 MiB uncompressed on all plans | Measure the uncompressed Wrangler bundle; the former compressed-size plan distinction was removed on 2026-09-04 |
 | D1 database size | 500 MB/database | Retention/cleanup policy required |
 | D1 queries per Worker invocation | 50 on Free | D1 `batch()` counts as one query; current adapter uses `batch()` for grouped writes/reads |
 | D1 maximum row size | 2,000,000 bytes | Must bound/report-check serialized divination and AI report rows |
@@ -36,7 +36,7 @@ Official references:
 ## 3. Not verified — do not mark Release Ready
 
 - No Wrangler dry-run/build was executed; the repository currently has no pinned Wrangler dependency or Worker-specific build script.
-- No Worker runtime test was executed. No evidence yet for actual `scrypt` CPU usage, nine-art chart CPU usage, startup time, or 3 MB Free bundle-size compliance.
+- No Worker runtime test was executed. No evidence yet for actual `scrypt` CPU usage, nine-art chart CPU usage, startup time, or 64 MiB uncompressed Worker bundle-size compliance.
 - No real D1 database was created, migrated, queried, or mutated. Migration order and schema behavior have only been inspected statically.
 - No real Cloudflare rate-limit binding, cron trigger, secrets-to-`process.env` propagation, or provider request was exercised.
 - No real provider key was used; AI remains disabled in the template.
