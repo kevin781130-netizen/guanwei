@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="zh-TW">
+<head>
+  <meta charset="utf-8" />
+  <title>觀微 · 觀微 AI 初始化</title>
+  <style>
+    body {
+      margin: 0; font-family: "PingFang TC", "Noto Serif TC", "Microsoft JhengHei", serif;
+      background: #f5f2e9; color: #2b2926;
+      display: flex; align-items: center; justify-content: center; height: 100vh;
+    }
+    .card {
+      width: 440px; padding: 36px; border: 1px solid #d8d1c2; border-radius: 10px;
+      background: #fbf9f3; box-shadow: 0 8px 28px rgba(30,28,24,.06); text-align: center;
+    }
+    h1 { margin: 0 0 8px; font-size: 24px; letter-spacing: .2em; color: #36453b; }
+    .sub { font-size: 13px; color: #6f6a60; margin-bottom: 24px; }
+    .bar { height: 8px; background: #e8e2d5; border-radius: 999px; overflow: hidden; margin: 16px 0; }
+    .fill { height: 100%; width: 5%; background: #4a5e4e; transition: width .3s ease; }
+    .msg { font-size: 14px; min-height: 22px; }
+    .err { font-size: 12px; color: #9c4a2f; margin-top: 8px; word-break: break-word; }
+    .actions { margin-top: 20px; display: flex; gap: 10px; justify-content: center; }
+    button {
+      padding: 8px 16px; border-radius: 6px; border: 1px solid #4a5e4e;
+      background: #4a5e4e; color: #fff; cursor: pointer; font-size: 13px;
+    }
+    button.ghost { background: transparent; color: #4a5e4e; }
+    .footer { margin-top: 24px; font-size: 11px; color: #8c867a; }
+    .footer a { color: #4a5e4e; cursor: pointer; text-decoration: underline; }
+    pre {
+      display: none; text-align: left; max-height: 180px; overflow: auto;
+      background: #f1ede2; padding: 10px; border-radius: 6px; font-size: 11px; white-space: pre-wrap;
+    }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>觀 微</h1>
+    <div class="sub">觀微 AI 本地引擎初始化</div>
+    <div class="bar"><div class="fill" id="fill"></div></div>
+    <div class="msg" id="msg">正在準備觀微 AI…</div>
+    <div class="err" id="err"></div>
+    <div class="actions" id="actions" style="display:none">
+      <button id="retry">重 試</button>
+      <button class="ghost" id="offline">先使用離線九術排盤</button>
+    </div>
+    <pre id="licBox"></pre>
+    <div class="footer">
+      所有占卜與生辰資料均僅保存於本機 · <a id="licToggle">第三方授權聲明</a>
+    </div>
+  </div>
+  <script>
+    const fill = document.getElementById('fill');
+    const msg = document.getElementById('msg');
+    const err = document.getElementById('err');
+    const actions = document.getElementById('actions');
+    const licBox = document.getElementById('licBox');
+
+    function render(s) {
+      if (!s) return;
+      fill.style.width = Math.max(0, Math.min(100, s.progressPercent || 0)) + '%';
+      msg.textContent = s.message || '正在準備觀微 AI…';
+      err.textContent = s.error ? s.error : '';
+      actions.style.display = s.phase === 'error' ? 'flex' : 'none';
+    }
+
+    if (window.guanweiDesktop) {
+      window.guanweiDesktop.getStatus().then(render);
+      window.guanweiDesktop.onStatus(render);
+      document.getElementById('retry').onclick = () => window.guanweiDesktop.retryInit();
+      document.getElementById('offline').onclick = () => window.guanweiDesktop.continueOffline();
+      document.getElementById('licToggle').onclick = async () => {
+        if (licBox.style.display === 'block') { licBox.style.display = 'none'; return; }
+        licBox.textContent = await window.guanweiDesktop.getLicenses();
+        licBox.style.display = 'block';
+      };
+    }
+  </script>
+</body>
+</html>

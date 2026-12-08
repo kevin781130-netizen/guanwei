@@ -1,0 +1,35 @@
+appId: com.guanwei.desktop
+productName: Guanwei
+copyright: Copyright © Guanwei Contributors (MIT)
+directories:
+  output: release
+files:
+  - dist/**/*
+  - THIRD_PARTY_LICENSES.md
+  - package.json
+extraResources:
+  - from: ../dist
+    to: dist
+  - from: ../server/dist-bundle/server.mjs
+    to: server/dist-bundle/server.mjs
+  - from: THIRD_PARTY_LICENSES.md
+    to: desktop/THIRD_PARTY_LICENSES.md
+mac:
+  category: public.app-category.lifestyle
+  target:
+    - target: dmg
+      arch:
+        - x64
+        - arm64
+  artifactName: Guanwei-${version}-${arch}.dmg
+  identity: null
+win:
+  target:
+    - target: nsis
+      arch:
+        - x64
+  artifactName: Guanwei-Setup-${version}.exe
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+  deleteAppDataOnUninstall: false
