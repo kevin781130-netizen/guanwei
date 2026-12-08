@@ -41,7 +41,7 @@ The D1 initial migration is a schema snapshot of these six tables and their inde
 | `auth.ts` and route handlers | Authentication resolves users synchronously; route code directly calls store functions | Async persistence requires `await` through auth middleware and all affected Express/Worker handlers. |
 | `server/src/index.ts` | Startup schema creation/import/guest cleanup, in-memory rate limiter, periodic cleanup, `app.listen`, SIGTERM/SIGINT and WAL close | Worker needs a `fetch(request, env, ctx)` entrypoint. Replace startup/interval work with migrations and a scheduled cleanup trigger; use platform rate limiting rather than isolate-local Maps. |
 
-The audited store surface includes 13 exported user-store operations, 7 divination-store operations and 14 ritual-store operations. This is not a one-file driver swap.
+The audited store surface includes 13 exported user-store persistence operations, 6 divination-store operations and 15 ritual-store operations. This is not a one-file driver swap.
 
 ## 3. D1 incompatibilities and required redesign
 
