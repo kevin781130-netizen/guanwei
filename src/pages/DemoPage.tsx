@@ -60,15 +60,21 @@ export default function DemoPage() {
   const [showRaw, setShowRaw] = useState(false);
   const [artId, setArtId] = useState('bazi');
   const [localResult, setLocalResult] = useState<unknown>(null);
-  // ─── 演示输入（#2）：日期/时刻/报数，替换固定示例档案 ───
-  const [y, setY] = useState(DEMO_BIRTH.y);
-  const [m, setM] = useState(DEMO_BIRTH.m);
-  const [d, setD] = useState(DEMO_BIRTH.d);
-  const [hour, setHour] = useState(12);
+  // ─── 演示输入：保留原始字串，允许清空后重新输入，不在编辑时回填默认值 ───
+  const [yearInput, setYearInput] = useState(String(DEMO_BIRTH.y));
+  const [monthInput, setMonthInput] = useState(String(DEMO_BIRTH.m));
+  const [dayInput, setDayInput] = useState(String(DEMO_BIRTH.d));
+  const [hourInput, setHourInput] = useState('12');
+  const [inputError, setInputError] = useState('');
   const [n1, setN1] = useState(3);
   const [n2, setN2] = useState(5);
   const [n3, setN3] = useState(7);
 
+  // 仅在计算时转换为数字；输入框编辑过程中不写回 1988 等默认值。
+  const y = Number(yearInput);
+  const m = Number(monthInput);
+  const d = Number(dayInput);
+  const hour = Number(hourInput);
   const birth = { ...DEMO_BIRTH, y, m, d, hourIndex: Math.floor((hour % 24) / 2), time: (hour < 10 ? '0' + hour : '' + hour) + ':00' };
 
   // 按术别用当前输入起例（命盘类用输入日期；占问类用报数/当前时刻）
@@ -118,6 +124,18 @@ export default function DemoPage() {
   };
 
   const start = () => {
+    const parsedDate = new Date(y, m - 1, d);
+    const validDate =
+      yearInput.trim() !== '' && Number.isInteger(y) && y >= 1900 && y <= 2100 &&
+      monthInput.trim() !== '' && Number.isInteger(m) && m >= 1 && m <= 12 &&
+      dayInput.trim() !== '' && Number.isInteger(d) && d >= 1 && d <= 31 &&
+      parsedDate.getFullYear() === y && parsedDate.getMonth() === m - 1 && parsedDate.getDate() === d;
+    const validHour = hourInput.trim() !== '' && Number.isInteger(hour) && hour >= 0 && hour <= 23;
+    if (!validDate || !validHour) {
+      setInputError('请输入有效日期（1900–2100）与 0–23 时的时间。');
+      return;
+    }
+    setInputError('');
     setPhase('casting');
     setReport(null);
     setLocalResult(null);
@@ -166,14 +184,14 @@ export default function DemoPage() {
             {/* 演示输入表单：日期/时刻/报数 */}
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: '1rem', alignItems: 'center', marginBottom: 'var(--sp-4)', padding: 'var(--sp-3)', border: '1px dashed var(--line-soft)', borderRadius: 'var(--r-sm)' }}>
               <label className="tiny muted">日期
-                <input className="input-line" type="number" style={{ width: 70, marginLeft: '.4rem' }} value={y} min={1900} max={2100} onChange={e => setY(Number(e.target.value) || 1988)} />
+                <input className="input-line demo-year-input" type="number" inputMode="numeric" style={{ width: 76, marginLeft: '.4rem' }} value={yearInput} min={1900} max={2100} onChange={e => { setYearInput(e.target.value); setInputError(''); }} />
                 <span className="tiny muted" style={{ margin: '0 .2rem' }}>/</span>
-                <input className="input-line" type="number" style={{ width: 46 }} value={m} min={1} max={12} onChange={e => setM(Number(e.target.value) || 6)} />
+                <input className="input-line demo-month-input" type="number" inputMode="numeric" style={{ width: 48 }} value={monthInput} min={1} max={12} onChange={e => { setMonthInput(e.target.value); setInputError(''); }} />
                 <span className="tiny muted" style={{ margin: '0 .2rem' }}>/</span>
-                <input className="input-line" type="number" style={{ width: 46 }} value={d} min={1} max={31} onChange={e => setD(Number(e.target.value) || 15)} />
+                <input className="input-line demo-day-input" type="number" inputMode="numeric" style={{ width: 48 }} value={dayInput} min={1} max={31} onChange={e => { setDayInput(e.target.value); setInputError(''); }} />
               </label>
               <label className="tiny muted">时刻
-                <input className="input-line" type="number" style={{ width: 56, marginLeft: '.4rem' }} value={hour} min={0} max={23} onChange={e => setHour(Math.max(0, Math.min(23, Number(e.target.value) || 12)))} />
+                <input className="input-line demo-hour-input" type="number" inputMode="numeric" style={{ width: 58, marginLeft: '.4rem' }} value={hourInput} min={0} max={23} onChange={e => { setHourInput(e.target.value); setInputError(''); }} />
                 <span className="tiny muted" style={{ marginLeft: '.3rem' }}>时（24 小时制）</span>
               </label>
               {artId === 'meihua' && (
@@ -184,7 +202,8 @@ export default function DemoPage() {
                 </label>
               )}
             </div>
-            <button className="btn-seal" style={{ fontSize: '1rem', padding: '.7rem 2.2rem' }} onClick={start}>开 始 体 验</button>
+            {inputError && <p role="alert" className="tiny" style={{ color: 'var(--danger, #a33)', marginTop: '-.8rem', marginBottom: 'var(--sp-3)' }}>{inputError}</p>}
+            <button className="btn-seal" style={{ fontSize: '1rem', padding: '.7rem 2.2rem' }} onClick={start}>开 始 体 驗</button>
           </div>
         )}
 
