@@ -248,7 +248,7 @@ export async function* chatStream(messages: ChatMessage[], options: ChatStreamOp
   }, 'chatStream', options.signal);
   lastFinishReason = null;
   const reader = res.body?.getReader();
-  if (!reader) return;
+  if (!reader) throw new Error('AI_EMPTY_RESPONSE');
   const decoder = new TextDecoder();
   let buffer = '';
   try {

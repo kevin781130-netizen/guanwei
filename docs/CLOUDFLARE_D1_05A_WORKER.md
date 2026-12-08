@@ -11,3 +11,6 @@ Added the public game manifest, legacy deterministic tarot endpoints including a
 References: https://developers.cloudflare.com/workers/platform/limits/ ; https://developers.cloudflare.com/d1/platform/limits/ ; https://developers.cloudflare.com/workers/runtime-apis/bindings/rate-limit/ ; https://developers.cloudflare.com/workers/configuration/environment-variables/
 
 Added four HTTP contract tests in tests/d1-worker-http.test.ts. They are NOT RUN; the test binding is a real SQLite database behind a D1-shaped double, not genuine D1 or Workers. Run in D1-06 after dependency and runtime preflight.
+
+
+D1-05B source changes are committed but **not executed or runtime-verified** in this environment. The four D1-05A HTTP tests and the new AI parser/Worker stream tests have not been run. No Wrangler build, D1 migration, Worker deployment, real provider call, or live-user-data test was performed. AI stays disabled in the example config. The next acceptance gate must use the project toolchain and a non-production D1 database before enabling AI or deploying.

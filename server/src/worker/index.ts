@@ -68,7 +68,7 @@ async function handle(request:Request,env:WorkerEnv){
     }
     if(path.length===3&&request.method==='DELETE')return await div.deleteDivination(action,owner.username)?json({ok:true}):fail(404,'DIVINE_NOT_FOUND');
   }
-  // No fake report/stream success. Legacy nine-art AI and other routes remain pending.
+  // The Worker AI adapter handles the legacy nine-art report and SSE contract above; unsupported AI routes remain closed.
 
   return fail(404,'API_NOT_FOUND');
 }
