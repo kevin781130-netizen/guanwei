@@ -41,6 +41,8 @@ function ScrollTopOnArt() {
 export default function App() {
   const [, setAuthTick] = useState(0);
   useEffect(() => {
+    // 开发访客只用于本机 Vite 开发模式；静态演示页无需后端，不应在生产站点请求 dev-guest API。
+    if (!import.meta.env.DEV) return;
     const controller = new AbortController();
     ensureDevGuestSession(controller.signal).then(guest => {
       if (!controller.signal.aborted && guest !== undefined) setAuthTick(x => x + 1);
