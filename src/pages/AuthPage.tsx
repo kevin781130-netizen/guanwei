@@ -12,8 +12,10 @@ import { useConfirm } from '@/components/SongDialog';
 import { syncRecordsFromServer } from '@/utils/recordStore';
 import { syncProfileToServer } from '@/utils/userStore';
 import ProfileForm from '@/components/ProfileForm';
+import { useLocale } from '@/i18n/locale';
 export default function AuthPage() {
   const navigate = useNavigate();
+  const { locale } = useLocale();
   const confirm = useConfirm();
   const [, tick] = useState(0);
   const refresh = () => tick(x => x + 1);
@@ -130,7 +132,7 @@ export default function AuthPage() {
     const target: NamedProfile | null = editing.type === 'sample'
       ? (user.samples.find(s => s.id === editing.id) || null)
       : null;
-    const title = editing.type === 'primary' ? '主档案（默认账号档案）' : '示例档案 · ' + (target?.name || '');
+    const title = editing.type === 'primary' ? '主档案（默认账号档案）' : <>示例档案 · <span translate="no">{target?.name || ''}</span></>;
     return (
       <div className="wrap page-compact" style={{ paddingBottom: 'var(--sp-6)', maxWidth: 640 }}>
         <div className="mh-row" style={{ marginBottom: 'var(--sp-3)' }}>
@@ -146,13 +148,13 @@ export default function AuthPage() {
             <button className="btn-seal" style={{ fontSize: '.85rem', padding: '.45rem 1.2rem' }} disabled={busy} onClick={() => void finishProfile()}>{busy ? '保存中…' : '存 档 完 成'}</button>
             {editing.type === 'sample' && target && (
               <button className="btn-seal btn-ghost" style={{ fontSize: '.85rem', padding: '.45rem 1.2rem' }} onClick={async () => {
-                const ok = await confirm('以「' + target.name + '」为主档案？原主档案将转示例。', { title: '慎问', confirmText: '设 为 主' });
+                const ok = await confirm(<>以「<span translate="no">{target.name}</span>」为主档案？原主档案将转示例。</>, { title: '慎问', confirmText: '设 为 主' });
                 if (ok) { promoteSampleProfile(target.id); setProfileDraft(null); setEditing({ type: 'primary' }); refresh(); }
               }}>设为主档案</button>
             )}
             {editing.type === 'sample' && target && (
               <button className="btn-seal btn-ghost" style={{ fontSize: '.85rem', padding: '.45rem 1.2rem' }} onClick={async () => {
-                const ok = await confirm('除「' + target.name + '」此档？', { title: '慎问', confirmText: '除 之', danger: true });
+                const ok = await confirm(<>除「<span translate="no">{target.name}</span>」此档？</>, { title: '慎问', confirmText: '除 之', danger: true });
                 if (ok) { removeSampleProfile(target.id); setEditing(null); refresh(); }
               }}>删 此 档</button>
             )}
@@ -167,7 +169,7 @@ export default function AuthPage() {
   return (
     <div className="wrap page-compact" style={{ paddingBottom: 'var(--sp-6)', maxWidth: 760 }}>
       <div className="section-eyebrow">入馆 · 档案</div>
-      <h2 className="section-title" style={{ marginTop: '.8rem' }}>吾之档案 · {user.username}</h2>
+      <h2 className="section-title" style={{ marginTop: '.8rem' }}>吾之档案 · <span translate="no">{user.username}</span></h2>
       <p className="section-note">主档案唯一（默认账号档案）；其余为示例档案，皆可编辑、切换。</p>
 
       {(!sessionToken() || !!user.passHash) && <p role="status" className="muted">旧版会话请重新登录，由服务端确认账号和档案；若原账号仅存在于本机，请改用注册。 <button type="button" onClick={() => { logout(); setUsername(user.username); setPassword(''); setMode('login'); setEditing(null); setMsg(''); refresh(); }}>重新登录</button></p>}
@@ -175,7 +177,7 @@ export default function AuthPage() {
       <div className="profile-card primary" onClick={() => { setProfileDraft(null); setEditing({ type: 'primary' }); }} role="button" tabIndex={0}>
         <div className="pc-badge">主</div>
         <div className="pc-body">
-          <div className="pc-title">主档案 · {user.username}</div>
+          <div className="pc-title">主档案 · <span translate="no">{user.username}</span></div>
           <div className="pc-info">{user.profileSaved === false ? '尚未建档' : profileLine(user.profile)}</div>
         </div>
         <div className="pc-action">编 辑 ›</div>
@@ -192,7 +194,7 @@ export default function AuthPage() {
             <div className="profile-card" key={s.id} onClick={() => setEditing({ type: 'sample', id: s.id })} role="button" tabIndex={0}>
               <div className="pc-badge sample">示</div>
               <div className="pc-body">
-                <div className="pc-title">{s.name}</div>
+                <div className="pc-title" translate="no">{s.name}</div>
                 <div className="pc-info">{profileLine(s.profile)}</div>
               </div>
               <div className="pc-action">编 辑 ›</div>
@@ -202,7 +204,7 @@ export default function AuthPage() {
       )}
 
       {/* 占卜历史（起占自动入库；可查看详情、可删除） */}
-      <h3 className="panel-title" style={{ marginTop: 'var(--sp-6)' }}>占卜历史 · {user.username}</h3>
+      <h3 className="panel-title" style={{ marginTop: 'var(--sp-6)' }}>占卜历史 · <span translate="no">{user.username}</span></h3>
       {!histLoaded ? (
         <p className="tiny muted" style={{ marginTop: 'var(--sp-2)' }}>载录中……</p>
       ) : history.length === 0 ? (
@@ -216,9 +218,9 @@ export default function AuthPage() {
             <div className="profile-card" key={h.divineId} style={{ cursor: 'pointer' }} onClick={() => openDetail(h.divineId)} role="button" tabIndex={0}>
               <div className="pc-badge sample">{artNameOf(h.artId)}</div>
               <div className="pc-body">
-                <div className="pc-title">{h.question || '（未书，心念已至）'}</div>
+                <div className="pc-title">{h.question ? <span translate="no">{h.question}</span> : '（未书，心念已至）'}</div>
                 <div className="pc-info">
-                  {new Date(h.createdAt).toLocaleString('zh-CN')}
+                  {new Date(h.createdAt).toLocaleString(locale)}
                   {' · ' + (h.hasReport ? '已有 AI 报告' : h.status === 'ai_poor' ? 'AI 未成' : '仅排盘')}
                 </div>
               </div>
@@ -237,8 +239,8 @@ export default function AuthPage() {
               <button className="btn-seal btn-ghost" style={{ fontSize: '.78rem', padding: '.3rem .9rem' }} onClick={() => setHistDetail(null)}>关 闭</button>
             </div>
             <p className="tiny muted" style={{ marginBottom: 'var(--sp-3)' }}>
-              {artNameOf(String(histDetail.artId || ''))} · {new Date(Number(histDetail.createdAt)).toLocaleString('zh-CN')}
-              {histDetail.question ? ' · 所问：' + String(histDetail.question) : ''}
+              {artNameOf(String(histDetail.artId || ''))} · {new Date(Number(histDetail.createdAt)).toLocaleString(locale)}
+              {histDetail.question ? <> · 所问：<span translate="no">{String(histDetail.question)}</span></> : ''}
             </p>
             {histDetail.report ? (
               <ReportView report={histDetail.report as any} artName={artNameOf(String(histDetail.artId || ''))} onExport={() => downloadReport(histDetail.report as any, artNameOf(String(histDetail.artId || '')), String(histDetail.question || ''))} />

@@ -90,10 +90,10 @@ export default function SpreadEditorPage() {
           {customList.map(s => (
             <div className="result-card" key={s.id} style={{ marginBottom: '.8rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
               <div>
-                <strong>{s.name}</strong> <span className="tiny muted">· {s.positions.length} 位 · {s.description}</span>
+                <strong translate="no">{s.name}</strong> <span className="tiny muted">· {s.positions.length} 位 · <span translate="no">{s.description}</span></span>
               </div>
               <button className="pill hot" style={{ cursor: 'pointer' }} onClick={async () => {
-                const ok = await confirm('除「' + s.name + '」此阵？', { title: '慎问', confirmText: '除 之', danger: true });
+                const ok = await confirm(<>除「<span translate="no">{s.name}</span>」此阵？</>, { title: '慎问', confirmText: '除 之', danger: true });
                 if (ok) { deleteCustomTarotSpread(s.id); navigate(0); }
               }}>删</button>
             </div>

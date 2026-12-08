@@ -86,7 +86,7 @@ function OracleStart({ user, token }: { user: User; token: string }) {
     <label htmlFor="oracle-profile">出生档案</label>
     <select id="oracle-profile" value={profileId} disabled={busy || !!pending} onChange={e => setProfileId(e.target.value)}>
       <option value="main">主档案</option>
-      {user.samples.map(sample => <option key={sample.id} value={sample.id}>{sample.name}</option>)}
+      {user.samples.map(sample => <option key={sample.id} value={sample.id} translate="no">{sample.name}</option>)}
       {pending && pending.profileId !== 'main' && !user.samples.some(s => s.id === pending.profileId) && <option value={pending.profileId}>原仪式档案</option>}
     </select>
     <p className="oracle-muted">系统先执行适配的基础术数，再由已配置的 AI 比较已保存盘面的象征主题，决定是否追加第三术；AI 不可用时采用预设规则；出生档案不完整时跳过不适用的命盘。计算完成后自动请求 AI 统合解读。</p>
@@ -172,7 +172,7 @@ function OracleDetail({ id, token }: { id: string; token: string }) {
     {error && <p role="alert">{error}</p>}
     {run && <>
       <section className="oracle-panel">
-        <h2>{run.plan.question}</h2>
+        <h2 translate="no">{run.plan.question}</h2>
         <p className="oracle-muted">{run.plan.domainLabel} · {statusLabel[run.status]}</p>
         <p className="oracle-muted">仪式编号：{run.id}</p>
         <p className="oracle-muted">可收藏此页地址，稍后以同一账号重新查看。</p>

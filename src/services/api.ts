@@ -1,3 +1,4 @@
+import { readLocale, translateText } from '@/i18n/locale';
 import type { QuestionCategory, Spread, DrawnCard } from '@/types';
 import type { InterpretationResult } from '@core/engine/tarotEngine';
 
@@ -343,11 +344,14 @@ export function downloadReport(report: AIReport, artName: string, question: stri
     '---',
     report.disclaimer,
   ];
-  const blob = new Blob(['\uFEFF' + lines.join('\n')], { type: 'text/markdown;charset=utf-8' });
+  const locale = readLocale();
+  // Preserve the original player question verbatim when exporting.
+  const body = lines.map((line, index) => index === 2 ? translateText('> 术别：' + artName + '　·　所问：', locale) + (question || translateText('（未书，心念已至）', locale)) : translateText(line, locale)).join('\n');
+  const blob = new Blob(['\uFEFF' + body], { type: 'text/markdown;charset=utf-8' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  a.download = (report.title || '观微报告') + '.md';
+  a.download = translateText(report.title || '观微报告', locale) + '.md';
   a.click();
   URL.revokeObjectURL(url);
 }

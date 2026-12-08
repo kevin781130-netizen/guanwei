@@ -1,4 +1,5 @@
 // 占问记录：列表（按术筛选/搜索/删除）+ 详情（复用九术结果渲染回看）
+import { matchesChinese } from '@/i18n/locale';
 import { useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { getRecords, deleteRecord, getRecord } from '@/utils/recordStore';
@@ -40,7 +41,7 @@ export default function HistoryPage() {
         </div>
         {(rec.profile || rec.question) && (
           <div className="result-card" style={{ marginTop: '1rem' }}>
-            {rec.question && <p className="result-text"><strong>所问：</strong>{rec.question}</p>}
+            {rec.question && <p className="result-text"><strong>所问：</strong><span translate="no">{rec.question}</span></p>}
             {rec.profile && (
               <p className="result-text tiny" style={{ marginTop: '.4rem' }}>
                 <strong>档案：</strong>{(rec.profile as any).gender || ''}{(rec.profile as any).birthDate ? ' · ' + (rec.profile as any).birthDate : ''}{(rec.profile as any).birthTime ? ' ' + (rec.profile as any).birthTime : ''}
@@ -67,7 +68,7 @@ export default function HistoryPage() {
     if (artFilter !== 'all' && r.artId !== artFilter) return false;
     if (search) {
       const art = artById(r.artId);
-      if (!(art?.name || '').includes(search) && !r.id.includes(search)) return false;
+      if (!matchesChinese(art?.name || '', search) && !r.id.includes(search)) return false;
     }
     return true;
   });

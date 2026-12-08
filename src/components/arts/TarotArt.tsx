@@ -15,6 +15,7 @@ export function TarotPanel({ onDivine }: PanelProps) {
   const spreads = allTarotSpreads();
   const [spreadId, setSpreadId] = useState('three');
   const spread = spreads.find(s => s.id === spreadId) || spreads[0];
+  const custom = spread.id.startsWith('custom-');
   const go = () => onDivine({ spread: spread.id, n: spread.positions.length }, undefined, q.trim());
   return (
     <>
@@ -25,8 +26,8 @@ export function TarotPanel({ onDivine }: PanelProps) {
       <div className="field"><label htmlFor="q-input">所问之事</label>
         <input className="input-line" id="q-input" placeholder="默念所问，书之于此…" maxLength={60} value={q} onChange={e => setQ(e.target.value)} /></div>
       <div className="field"><label htmlFor="tarot-spread">牌阵</label>
-        <SongSelect id="tarot-spread" value={spreadId} options={spreads.map(s => ({ value: s.id, label: s.name + ' · ' + s.positions.length + '张' }))} onChange={setSpreadId} />
-        <span className="hint">{spread.description}</span>
+        <SongSelect id="tarot-spread" value={spreadId} options={spreads.map(s => ({ value: s.id, rawLabel: s.id.startsWith('custom-'), label: s.name + ' · ' + s.positions.length + (s.id.startsWith('custom-') ? '' : '张') }))} onChange={setSpreadId} />
+        <span className="hint" translate={custom ? "no" : undefined}>{spread.description}</span>
       </div>
       <button className="btn-divine" onClick={go}>洗 牌 抽 牌<span className="small">静心默问 · 凭心取牌</span></button>
       <div className="mt-2" style={{ textAlign: 'center' }}>
@@ -43,13 +44,14 @@ interface DrawResult {
 
 export function TarotResult({ data }: { data: DrawResult }) {
   const { spread, cards } = data;
+  const custom = spread.id.startsWith('custom-');
   const [revealed, setRevealed] = useState<boolean[]>(cards.map(() => false));
   const flip = (i: number) => setRevealed(prev => prev.map((v, j) => j === i ? true : v));
   const allUp = revealed.every(Boolean);
   return (
     <>
-      <ResultCard title={`洗牌 · 抽牌 · 翻牌 · ${spread.name}`}>
-        <p>{spread.description} —— 凭心取 {cards.length} 张，点击牌面翻启。</p>
+      <ResultCard title={<>洗牌 · 抽牌 · 翻牌 · <span translate={custom ? 'no' : undefined}>{spread.name}</span></>}>
+        <p><span translate={custom ? 'no' : undefined}>{spread.description}</span> —— 凭心取 {cards.length} 张，点击牌面翻启。</p>
       </ResultCard>
       <div className="tarot-stage">
         <div className="tarot-fan" style={{ flexWrap: cards.length > 5 ? 'wrap' : 'nowrap', maxWidth: cards.length > 5 ? 520 : undefined, gap: cards.length > 5 ? '1.2rem' : '2px' }}>
@@ -67,7 +69,7 @@ export function TarotResult({ data }: { data: DrawResult }) {
                   <span className="en">{c.reversed ? '逆位' : '正位'}</span>
                 </div>
               </button>
-              <span className="slot-label">{spread.positions[i]?.name || ('位' + (i + 1))}</span>
+              <span className="slot-label" translate={custom ? "no" : undefined}>{spread.positions[i]?.name || ('位' + (i + 1))}</span>
             </div>
           ))}
         </div>
@@ -77,11 +79,11 @@ export function TarotResult({ data }: { data: DrawResult }) {
           const pos = spread.positions[i];
           // 未翻开：只示位置，不示牌名
           if (!revealed[i]) {
-            return <p key={i} className="muted"><strong>{pos?.name || ('位' + (i + 1))}</strong> —— <span className="tiny">牌未翻启，静候君手</span></p>;
+            return <p key={i} className="muted"><strong translate={custom ? 'no' : undefined}>{pos?.name || ('位' + (i + 1))}</strong> —— <span className="tiny">牌未翻启，静候君手</span></p>;
           }
           return (
             <p key={i}>
-              <strong>{pos?.name || ('位' + (i + 1))}</strong> · {c.name}（{c.reversed ? '逆位' : '正位'}）：{c.reversed ? c.rev : c.up}{c.suit ? ` · ${SUIT[c.suit].e} · ${SUIT[c.suit].mean}` : ''}
+              <strong translate={custom ? 'no' : undefined}>{pos?.name || ('位' + (i + 1))}</strong> · {c.name}（{c.reversed ? '逆位' : '正位'}）：{c.reversed ? c.rev : c.up}{c.suit ? ` · ${SUIT[c.suit].e} · ${SUIT[c.suit].mean}` : ''}
             </p>
           );
         })}

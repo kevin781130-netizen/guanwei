@@ -1,4 +1,5 @@
 // 古籍典藏：列表（按术筛选/搜索）+ 详情（提要/背景/篇章/原文选段·古籍话术层）
+import { matchesChinese } from '@/i18n/locale';
 import { useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { CLASSICS, classicById, type ClassicBook } from '@core/data/classics';
@@ -26,7 +27,7 @@ export default function ClassicsPage() {
 
   const filtered = useMemo(() => CLASSICS.filter(c => {
     if (artFilter !== 'all' && !c.arts.includes(artFilter)) return false;
-    if (search && !c.title.includes(search) && !c.author.includes(search) && !c.summary.includes(search)) return false;
+    if (search && !matchesChinese(c.title, search) && !matchesChinese(c.author, search) && !matchesChinese(c.summary, search)) return false;
     return true;
   }), [artFilter, search]);
 

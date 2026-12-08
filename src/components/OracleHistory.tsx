@@ -25,7 +25,7 @@ export default function OracleHistory({ token }: { token: string }) {
     {data && <>
       {!data.items.length && <p>本页暂无仪式记录。</p>}
       <ul className="oracle-history-list">{data.items.map(item => <li key={item.id}>
-        <Link to={'/oracle/' + encodeURIComponent(item.id)}>{item.question}</Link>
+        <Link translate="no" to={'/oracle/' + encodeURIComponent(item.id)}>{item.question}</Link>
         <p className="oracle-muted">{new Date(item.ritualAt).toLocaleString()} · {item.schools.join(' / ') || '无适配术数'}</p>
         <p>盘面：{labels[item.status]} · AI：{labels[item.aiStatus]}</p>
       </li>)}</ul>

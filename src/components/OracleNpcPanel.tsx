@@ -100,7 +100,7 @@ export default function OracleNpcPanel({ run, token }: { run: OracleRun; token: 
         {!turns.length && <p className="oracle-muted">选择一位引路者，写下你想追问的内容。</p>}
         {turns.map(turn => turn.kind === 'player' ? (
           <article className="oracle-npc-turn player" key={turn.id}>
-            <strong>你</strong><p>{turn.text}</p>
+            <strong>你</strong><p translate="no">{turn.text}</p>
           </article>
         ) : (
           <article className="oracle-npc-turn" key={turn.id}>

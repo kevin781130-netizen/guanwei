@@ -4,7 +4,7 @@ import type { ReactNode } from 'react';
 interface Cell { k: string; v: ReactNode; big?: boolean; hot?: boolean; cool?: boolean; }
 
 interface ResultCardProps {
-  title: string;
+  title: ReactNode;
   cells?: Cell[];
   children?: ReactNode;
   className?: string;

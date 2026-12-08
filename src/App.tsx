@@ -8,6 +8,7 @@
 //   /art/:artId 九术模块（进入滚动置顶；切换保留状态）
 import { HashRouter, Routes, Route, useLocation } from 'react-router-dom';
 import { useEffect } from 'react';
+import { LocaleProvider } from '@/i18n/locale';
 import Backdrop from '@/components/Backdrop';
 import InkVein from '@/components/InkVein';
 import { SongDialogProvider } from '@/components/SongDialog';
@@ -38,6 +39,7 @@ function ScrollTopOnArt() {
 
 export default function App() {
   return (
+    <LocaleProvider>
     <HashRouter>
       <SongDialogProvider>
       <ScrollTopOnArt />
@@ -67,5 +69,6 @@ export default function App() {
       <SiteFooter />
       </SongDialogProvider>
     </HashRouter>
+    </LocaleProvider>
   );
 }
