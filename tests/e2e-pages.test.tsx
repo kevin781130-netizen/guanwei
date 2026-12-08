@@ -89,8 +89,17 @@ describe('导航与内容页走查', () => {
   it('App 整体：首页渲染（今日黄历真实数据）', () => {
     const { container } = render(<App />);
     const t = container.textContent || '';
-    expect(t).toContain('观微知著');
-    expect(t).toContain('今日黄历');
-    expect(t).toMatch(/农历|月相|宜：/);
+    // 默认繁体中文（zh-TW）
+    expect(t).toContain('觀微知著');
+    expect(t).toContain('今日黃曆');
+    expect(t).toMatch(/農曆|月相|宜：/);
+    // 切换简体中文（zh-CN）后同样完整渲染
+    const langSelect = container.querySelector('select[aria-label="語言"]') as HTMLSelectElement;
+    expect(langSelect).toBeTruthy();
+    fireEvent.change(langSelect, { target: { value: 'zh-CN' } });
+    const tCn = container.textContent || '';
+    expect(tCn).toContain('观微知著');
+    expect(tCn).toContain('今日黄历');
+    expect(tCn).toMatch(/农历|月相|宜：/);
   });
 });

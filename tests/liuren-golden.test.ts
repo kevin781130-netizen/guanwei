@@ -195,7 +195,7 @@ describe('六壬：结构自洽（逐日逐时全量）', () => {
     expect(fuyin).toBeGreaterThan(0);
     expect(fanyin).toBeGreaterThan(0);
     expect(fuyin + fanyin).toBeLessThan(720);
-  });
+  }, 20000);
 
   it('四课结构：下神依次为 干寄宫 → 干上神 → 日支 → 支上神', () => {
     for (let i = 0; i < 20; i++) {

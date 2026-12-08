@@ -21,9 +21,16 @@ const taiwanTerms: ReadonlyArray<readonly [string, string]> = [
   ['即佔', '即占'], ['三佔', '三占'],
   ['地支醜', '地支丑'], ['支醜', '支丑'], ['醜宮', '丑宮'], ['子醜', '子丑'],
 ];
+const simplifiedTerms: ReadonlyArray<readonly [string, string]> = [
+  ['观微知着', '观微知著'], ['知着', '知著'], ['着书', '著书'], ['显着', '显著'],
+];
 export function translateText(value: string, locale: Locale): string {
   if (!hasChinese(value)) return value;
-  if (locale === 'zh-CN') return toSimplified(value);
+  if (locale === 'zh-CN') {
+    let out = toSimplified(value);
+    for (const [source, target] of simplifiedTerms) out = out.split(source).join(target);
+    return out;
+  }
   let out = toTraditional(value);
   for (const [source, target] of taiwanTerms) out = out.split(source).join(target);
   return out;
