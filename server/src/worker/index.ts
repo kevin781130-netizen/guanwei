@@ -5,6 +5,7 @@ import { createRitualRepository } from '../services/persistence/ritualRepository
 import { chartCalc, CHART_ARTS } from '../../../shared/core/engine/chart.js';
 import { activeProvider,providerStatus } from '../services/llmProvider.js';
 import { authenticate,userRoute } from './auth.js';
+import { statelessRoute } from './stateless.js';
 import { oracleRoute,aiEnabled } from './oracle.js';
 import { allowedOrigin,cors,fail,json,readBody,type WorkerEnv } from './http.js';
 
@@ -29,6 +30,8 @@ async function handle(request:Request,env:WorkerEnv){
   }
   const body=await readBody(request);
   if(group==='users')return userRoute(request,env,users,path.slice(2),body);
+  const stateless=await statelessRoute(request,path,body);
+  if(stateless)return stateless;
   const owner=await authenticate(request,env,users);
   if(!owner)return fail(401,'AUTH_REQUIRED');
   const isOracle=group==='oracle'||group==='game'&&action==='v1'&&path[3]==='oracle';
@@ -62,7 +65,7 @@ async function handle(request:Request,env:WorkerEnv){
     if(path.length===3&&request.method==='DELETE')return await div.deleteDivination(action,owner.username)?json({ok:true}):fail(404,'DIVINE_NOT_FOUND');
   }
   // No fake report/stream success. Legacy nine-art AI and other routes remain pending.
-  if(group==='ai'&&request.method==='POST'&&action==='interpret')return aiEnabled(env)?fail(501,'WORKER_AI_PORT_PENDING'):fail(503,'AI_UNCONFIGURED');
+  if(group==='ai'&&request.method==='POST'&&action==='interpret'&&(path.length===3||(path.length===4&&path[3]==='stream')))return aiEnabled(env)?fail(501,'WORKER_AI_PORT_PENDING'):fail(503,'AI_UNCONFIGURED');
   return fail(404,'API_NOT_FOUND');
 }
 export default {
