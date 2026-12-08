@@ -13,10 +13,22 @@ const validToken=(s:unknown):s is string=>typeof s==='string'&&/^[a-f0-9]{64}$/.
 function equal(a:string,b:string){const x=Buffer.from(a),y=Buffer.from(b);return x.length===y.length&&timingSafeEqual(x,y);}
 function derive(pw:string,salt:Buffer):Promise<Buffer>{return new Promise((resolve,reject)=>scrypt(pw,salt,64,(err,key)=>err?reject(err):resolve(key)));}
 async function hash(pw:string){const salt=randomBytes(16);return 'scrypt$'+salt.toString('hex')+'$'+(await derive(pw,salt)).toString('hex');}
-async function verify(pw:string,stored:string){
-  const parts=/^scrypt\$([a-f0-9]{32})\$([a-f0-9]{128})$/.exec(stored);
-  const key=await derive(pw,Buffer.from(parts?.[1]??'0'.repeat(32),'hex'));
-  return !!parts&&timingSafeEqual(key,Buffer.from(parts[2],'hex'));
+function legacyPasswordHash(pw:string):string {
+  let h=5381;
+  const value='guanwei::'+pw;
+  for(let i=0;i<value.length;i++)h=((h<<5)+h+value.charCodeAt(i))>>>0;
+  return 'h'+h.toString(16);
+}
+async function verify(pw:string,stored:string):Promise<{ok:boolean;needsUpgrade:boolean}> {
+  if(stored.startsWith('scrypt$')||!stored){
+    const parts=/^scrypt\$([a-f0-9]{32})\$([a-f0-9]{128})$/.exec(stored);
+    const key=await derive(pw,Buffer.from(parts?.[1]??'0'.repeat(32),'hex'));
+    return {ok:!!parts&&timingSafeEqual(key,Buffer.from(parts[2],'hex')),needsUpgrade:false};
+  }
+  // Match the local Node server's legacy djb2 verifier. A successful login is
+  // immediately upgraded to scrypt in the same compare-and-swap token rotation.
+  const ok=/^h[0-9a-f]{1,8}$/.test(stored)&&legacyPasswordHash(pw)===stored;
+  return {ok,needsUpgrade:ok};
 }
 const publicUser=(u:UserRow)=>({username:u.username,profile:u.profile,samples:u.samples});
 export async function authenticate(request:Request,env:WorkerEnv,users:UserRepository):Promise<UserRow|null>{
@@ -64,9 +76,11 @@ export async function userRoute(request:Request,env:WorkerEnv,users:UserReposito
         if(!await users.createUserIfAbsent({username:name,passHash:await hash(pw),profile,token,tokenExpires:expires}))return fail(409,'USERNAME_TAKEN');
         return json({ok:true,token,user:{username:name,profile:profile??{},samples:[]}});
       }
-      const ok=await verify(pw,existing?.passHash??'');
-      if(!existing||!ok)return fail(401,'BAD_CREDENTIALS');
-      if(!await users.rotateToken(name,{passHash:existing.passHash,token:existing.token??null},token,expires))return fail(409,'LOGIN_CONFLICT');
+      const verification=await verify(pw,existing?.passHash??'');
+      if(!existing||!verification.ok)return fail(401,'BAD_CREDENTIALS');
+      // Hash outside D1's write batch, then atomically rotate token + password hash.
+      const upgradedPassHash=verification.needsUpgrade?await hash(pw):undefined;
+      if(!await users.rotateToken(name,{passHash:existing.passHash,token:existing.token??null},token,expires,upgradedPassHash))return fail(409,'LOGIN_CONFLICT');
       return json({ok:true,token,user:publicUser(existing)});
     }
   }

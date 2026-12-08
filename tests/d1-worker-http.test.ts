@@ -8,7 +8,7 @@ import type {WorkerEnv} from '../server/src/worker/http';
 import type {D1Binding,D1Statement} from '../server/src/services/persistence/d1';
 import type {SqlValue} from '../server/src/services/persistence/contract';
 const {DatabaseSync}=createRequire(import.meta.url)('node:sqlite') as typeof import('node:sqlite');
-async function fixture(fn:(call:(path:string,method?:string,body?:unknown,token?:string,origin?:string)=>Promise<Response>,env:WorkerEnv)=>Promise<void>){
+async function fixture(fn:(call:(path:string,method?:string,body?:unknown,token?:string,origin?:string)=>Promise<Response>,env:WorkerEnv,db:any)=>Promise<void>){
   const db=new DatabaseSync(':memory:');
   try{
     db.exec('PRAGMA foreign_keys=ON');
@@ -31,7 +31,7 @@ async function fixture(fn:(call:(path:string,method?:string,body?:unknown,token?
     const rate={async limit(){return {success:true};}};
     const env:WorkerEnv={DB:binding,API_LIMIT:rate,AUTH_LIMIT:rate,AI_LIMIT:rate,GUANWEI_DEMO_GUEST:'true',GUANWEI_ENABLE_AI:'false',GUANWEI_ALLOWED_ORIGINS:'https://test.example'};
     const call=(path:string,method='GET',body?:unknown,token?:string,origin='https://test.example')=>worker.fetch(new Request('https://api.example'+path,{method,headers:{Origin:origin,'Content-Type':'application/json',...(token?{'X-Guanwei-Token':token}:{})},...(body===undefined?{}:{body:JSON.stringify(body)})}),env);
-    await fn(call,env);
+    await fn(call,env,db);
   }finally{db.close();}
 }
 describe('Worker HTTP contract on D1 binding double',()=>{
@@ -63,6 +63,23 @@ describe('Worker HTTP contract on D1 binding double',()=>{
     expect(b.token).toBeTruthy();expect(b.token).not.toBe(a.token);
     expect((await call('/api/users/member/profile','GET',undefined,a.token)).status).toBe(401);
     expect((await call('/api/users/member/profile','GET',undefined,b.token)).status).toBe(200);
+  }));
+  it('upgrades a legacy djb2 password hash on first successful cloud login',()=>fixture(async(call,_env,db)=>{
+    const password='LegacyPassword123!';
+    let h=5381;const value='guanwei::'+password;
+    for(let i=0;i<value.length;i++)h=((h<<5)+h+value.charCodeAt(i))>>>0;
+    const oldToken='a'.repeat(64),expires=Date.now()+30*24*3600*1000;
+    db.prepare('INSERT INTO users(username,pass_hash,created_at,profile_json,samples_json,records_json,token,token_expires) VALUES(?,?,?,?,?,?,?,?)')
+      .run('legacy-member','h'+h.toString(16),Date.now(),'{}','[]','[]',oldToken,expires);
+    const response=await call('/api/users/login','POST',{username:'legacy-member',password});
+    const result=await response.json() as any;
+    expect(response.status).toBe(200);
+    expect(result.token).toBeTruthy();
+    const stored=db.prepare('SELECT pass_hash,token FROM users WHERE username=?').get('legacy-member') as any;
+    expect(stored.pass_hash).toMatch(/^scrypt\$/);
+    expect(stored.token).toBe(result.token);
+    expect((await call('/api/users/legacy-member/profile','GET',undefined,oldToken)).status).toBe(401);
+    expect((await call('/api/users/legacy-member/profile','GET',undefined,result.token)).status).toBe(200);
   }));
   it('exposes manifest and tarot metadata',()=>fixture(async(call)=>{
     const manifest=await (await call('/api/game/v1/manifest')).json() as any;
