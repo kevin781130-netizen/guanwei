@@ -1,7 +1,7 @@
 // 顶部导航：首页 / 九术（分类下拉） / 法度 / 古籍 / 学馆 / 缘起 / 档案区（最右）
 // 历史入口移入登录后档案菜单
 import { Link, useLocation } from 'react-router-dom';
-import { currentUser, logout } from '@/utils/userStore';
+import { currentUser, isDemoGuestUser, logout } from '@/utils/userStore';
 import { useState } from 'react';
 import { ARTS } from '@/data/arts';
 import { useLocale } from '@/i18n/locale';
@@ -41,6 +41,7 @@ export default function SiteNav() {
         </Link>
         <nav className="nav-links" aria-label="主导航">
           <Link to="/" className={pathname === '/' && !isArt ? 'active' : ''}>首页</Link>
+          <Link to="/demo" className={pathname === '/demo' ? 'active' : ''}>公开测试</Link>
           <ArtsDropdown active={isArt} />
           <Link to="/oracle" className={pathname.startsWith('/oracle') ? 'active' : ''}>神谕之殿</Link>
           <Link to="/classics" className={isActive('classics') ? 'active' : ''}>古籍</Link>
@@ -89,17 +90,19 @@ function UserArea() {
   if (!user) {
     return <Link to="/auth" className="btn-seal btn-ghost" style={{ fontSize: '.78rem', padding: '.3rem 1rem', letterSpacing: '.2em' }}><span className="sb-label">入 馆</span></Link>;
   }
-  // 用户名限 4 字，超出省略
-  const shortName = user.username.length > 4 ? user.username.slice(0, 4) + '…' : user.username;
+  const isDemo = isDemoGuestUser(user);
+  // 用户名限 4 字，超出省略；公开测试访客统一展示「访客体验」
+  const shortName = isDemo ? '访客体验' : (user.username.length > 4 ? user.username.slice(0, 4) + '…' : user.username);
   return (
     <div className="has-sub user-menu">
       <button className="user-chip" onClick={() => {}}>
-        <span className="user-seal" translate="no">{user.username.slice(0, 1)}</span>
+        <span className="user-seal" translate="no">{isDemo ? '客' : user.username.slice(0, 1)}</span>
         <span className="user-name" translate="no">{shortName}</span>
         <span className="user-caret"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg></span>
       </button>
       <div className="sub-menu" style={{ right: 0, left: 'auto', transform: 'none' }}>
-        <Link to="/auth">吾之档案</Link>
+        {isDemo && <Link to="/demo">公开测试入口</Link>}
+        <Link to="/auth">{isDemo ? '切换正式会员' : '吾之档案'}</Link>
         <Link to="/history">占问记录</Link>
         <Link
           to="/"

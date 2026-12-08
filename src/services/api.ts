@@ -1,9 +1,7 @@
 import { readLocale, translateText } from '@/i18n/locale';
 import type { QuestionCategory, Spread, DrawnCard } from '@/types';
 import type { InterpretationResult } from '@core/engine/tarotEngine';
-
-// 开发环境直连后端（规避 proxy/IPv6 组合的 SSE 不确定性）；生产同域 /api
-const API_BASE = (import.meta.env.VITE_API_BASE as string | undefined) || '/api';
+import { API_BASE } from './apiBase';
 
 // 云同步 token（登录后 localStorage 会话中保存）：所有需要归属校验的请求带上，
 // 后端有 token 即以 token 解析用户，堵「自报 username」越权（H-NEW1 修复）
@@ -76,14 +74,15 @@ export const api = {
       onDone: () => void,
       onError?: (error: Error) => void
     ) => {
-      const eventSource = new EventSource(`${API_BASE}/tarot/interpret/stream`);
+      const controller = new AbortController();
       
       const postData = async () => {
         try {
           const res = await fetch(`${API_BASE}/tarot/interpret/stream`, {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: { 'Content-Type': 'application/json', ...authHeaders() },
             body: JSON.stringify({ cards, spread, question, category }),
+            signal: controller.signal,
           });
           
           const reader = res.body?.getReader();
@@ -121,14 +120,14 @@ export const api = {
           }
           onDone();
         } catch (e: any) {
-          onError?.(e);
+          if (e?.name !== 'AbortError') onError?.(e);
         }
       };
       
       postData();
       
       return () => {
-        eventSource.close();
+        controller.abort();
       };
     },
   },

@@ -2,12 +2,14 @@
 import { Router } from 'express';
 import crypto from 'crypto';
 import {
-  getUser, createUserIfAbsent, upgradePlaceholder, rotateToken, setPassHash,
+  getUser, getUserByToken, createUserIfAbsent, upgradePlaceholder, rotateToken, setPassHash,
   mergeProfile, addSample, removeSample, setRecords,
   newToken, tokenMatches, type UserRow,
 } from '../services/usersStore.js';
 import {
-  DEV_GUEST_USERNAME, isDevAuthBypassEnabled, isLoopbackOrigin, isTrustedOrigin,
+  DEV_GUEST_USERNAME, DEMO_GUEST_PREFIX, demoGuestTokenTtlMs,
+  isDevAuthBypassEnabled, isDemoGuestEnabled, isDemoGuestUsername,
+  isLoopbackOrigin, isTrustedOrigin,
 } from '../services/auth.js';
 
 function scryptAsync(pw: string, salt: Buffer, keylen: number): Promise<Buffer> {
@@ -160,11 +162,71 @@ router.post('/dev-guest', (req, res) => {
   });
 });
 
+// 正式环境公开测试访客入口（Entry A）：无需注册、每访客独立隔离、短效凭据、受限流与定期清理约束
+router.post('/demo-guest', (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  if (!isDemoGuestEnabled()) {
+    return res.status(403).json({ error: 'DEMO_GUEST_DISABLED', message: '公开测试入口已关闭，请使用正式会员登录' });
+  }
+  // 若客户端已持有有效且未过期的 demo_guest_* 凭据，则原样续用（刷新不重建、不丢历史）
+  const existingToken = String(req.headers['x-guanwei-token'] || '');
+  if (existingToken) {
+    const existing = getUserByToken(existingToken);
+    if (existing && isDemoGuestUsername(existing.username) && existing.tokenExpires && tokenMatches(existing, existingToken, { trustedOrigin: false })) {
+      return res.json({
+        ok: true,
+        demoGuest: true,
+        guest: true,
+        role: 'demo_guest',
+        isAdmin: false,
+        expiresAt: existing.tokenExpires,
+        token: existingToken,
+        user: publicUser(existing),
+      });
+    }
+  }
+  const ttl = demoGuestTokenTtlMs();
+  const expiresAt = Date.now() + ttl;
+  const cleanProfile = sanitizeProfile(req.body?.profile) || DEV_GUEST_DEFAULT_PROFILE;
+  const profile = hasCompleteBirthProfile(cleanProfile) ? cleanProfile : { ...DEV_GUEST_DEFAULT_PROFILE, ...cleanProfile };
+  let username = '';
+  let token = '';
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const candidate = DEMO_GUEST_PREFIX + crypto.randomBytes(8).toString('hex');
+    const candidateToken = newToken();
+    if (createUserIfAbsent({
+      username: candidate,
+      passHash: '',
+      profile,
+      token: candidateToken,
+      tokenExpires: expiresAt,
+    })) {
+      username = candidate;
+      token = candidateToken;
+      break;
+    }
+  }
+  if (!username || !token) return res.status(500).json({ error: 'DEMO_GUEST_INIT_FAILED' });
+  const created = getUser(username);
+  if (!created) return res.status(500).json({ error: 'DEMO_GUEST_INIT_FAILED' });
+  return res.json({
+    ok: true,
+    demoGuest: true,
+    guest: true,
+    role: 'demo_guest',
+    isAdmin: false,
+    expiresAt,
+    token,
+    user: publicUser(created),
+  });
+});
+
 // 注册（正式注册 / 占位账号凭 claimToken 升级）
 router.post('/register', async (req, res) => {
   const { username, password, profile } = req.body;
   const name = String(username || '').trim();
   if (name === DEV_GUEST_USERNAME) return res.status(403).json({ error: 'DEV_GUEST_RESERVED', message: '此名号为开发访客保留名号' });
+  if (isDemoGuestUsername(name)) return res.status(403).json({ error: 'DEMO_GUEST_RESERVED', message: '此名号前缀为公开测试访客保留' });
   if (name.length < 2) return res.status(400).json({ error: '名号至少二字' });
   if (name.length > 24) return res.status(400).json({ error: '名号至多二十四字' });
   if (!password || String(password).length < 8) return res.status(400).json({ error: '密语至少八位' });
@@ -204,6 +266,7 @@ router.post('/login', async (req, res) => {
   const { username, password } = req.body;
   const name = String(username || '').trim();
   if (name === DEV_GUEST_USERNAME) return res.status(403).json({ error: 'DEV_GUEST_RESERVED', message: '此名号为开发访客保留名号' });
+  if (isDemoGuestUsername(name)) return res.status(403).json({ error: 'DEMO_GUEST_RESERVED', message: '公开测试访客请由测试入口进入，无法作为正式会员登录' });
   const user = getUser(name);
   // 名号不存在也走一次等价 scrypt，避免时序差异泄露账号是否存在（P2-2）
   const ok = await verifyPassword(String(password || ''), user ? user.passHash : 'scrypt$' + '0'.repeat(32) + '$' + '0'.repeat(128));
@@ -228,6 +291,17 @@ function requireOwner(req: any, res: any, next: any): void {
   if (!user) return res.status(404).json({ error: '馆中无此人' });
   if (user.username === DEV_GUEST_USERNAME && (!isDevAuthBypassEnabled() || !isLoopbackOrigin(req))) {
     return res.status(401).json({ error: 'AUTH_REQUIRED', message: '开发访客模式已关闭，请使用正式账号登录' });
+  }
+  if (isDemoGuestUsername(user.username)) {
+    if (!isDemoGuestEnabled()) {
+      return res.status(401).json({ error: 'DEMO_GUEST_DISABLED', message: '公开测试入口已关闭，请使用正式账号登录' });
+    }
+    if (!user.tokenExpires || !tokenMatches(user, token, { trustedOrigin: false })) {
+      return res.status(401).json({ error: 'AUTH_REQUIRED', message: '测试访客凭据已过期或无效，请重新开启公开测试会话' });
+    }
+    req._dbUser = user;
+    next();
+    return;
   }
   if (!tokenMatches(user, token, { trustedOrigin: isTrustedOrigin(req) })) {
     return res.status(401).json({

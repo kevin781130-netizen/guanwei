@@ -2,12 +2,18 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 
-// 轻量 .env 加载（无第三方依赖）
+// 轻量 .env 加载（无第三方依赖；兼容源码运行、dist-bundle 打包运行与项目根目录启动）
 // 支持：# 注释行、空行、KEY=value（可带双引号/单引号，内嵌转义 \n \t \" \\ 与注释剥离）
 (() => {
   try {
     const __dirname = path.dirname(fileURLToPath(import.meta.url));
-    const envFile = path.join(__dirname, '..', '.env');
+    const candidates = Array.from(new Set([
+      path.join(__dirname, '..', '.env'),          // server/.env（源码或 dist-bundle）
+      path.join(__dirname, '..', '..', '.env'),    // repo root .env
+      path.join(process.cwd(), '.env'),            // 当前工作目录 .env
+    ]));
+    const envFile = candidates.find(p => fs.existsSync(p));
+    if (!envFile) return;
     const content = fs.readFileSync(envFile, 'utf-8');
     for (const rawLine of content.split(/\r?\n/)) {
       const line = rawLine.trim();
@@ -47,7 +53,8 @@ import oracleRouter from './routes/oracle.js';
 import gameRouter from './routes/game.js';
 import { DATA_DIR, DIVINE_DB } from './services/dataDir.js';
 import { closeDb } from './services/db.js';
-import { ensureInit as initUsersStore, userCount } from './services/usersStore.js';
+import { ensureInit as initUsersStore, userCount, cleanupExpiredDemoGuests } from './services/usersStore.js';
+import { DEMO_GUEST_PREFIX, isDemoGuestEnabled } from './services/auth.js';
 
 const app = express();
 const PORT = process.env.PORT || 3018;
@@ -57,17 +64,24 @@ const HOST = process.env.HOST || '127.0.0.1';
 app.set('trust proxy', 'loopback, linklocal, uniquelocal');
 
 // CORS：默认仅同源/本机（原 `cors()` 全开，配合匿名占位账号放行可被任意站点跨源读取，2026-09 修 P2-1）
-// 需要放开时设 GUANWEI_ALLOWED_ORIGINS=https://a.com,https://b.com
-const ALLOWED = (process.env.GUANWEI_ALLOWED_ORIGINS || '').split(',').map(x => x.trim()).filter(Boolean);
+// 需要放开时设 GUANWEI_ALLOWED_ORIGINS=https://kevin781130-netizen.github.io,https://b.com
+const ALLOWED = (process.env.GUANWEI_ALLOWED_ORIGINS || '')
+  .split(',')
+  .map(x => x.trim().replace(/\/+$/, ''))
+  .filter(Boolean);
 app.use(cors({
   origin(origin: string | undefined, cb: (e: Error | null, ok?: boolean) => void) {
     if (!origin) return cb(null, true);                       // 同源/服务端调用
+    const normalized = origin.replace(/\/+$/, '');
     if (ALLOWED.length === 0) {
-      const local = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/.test(origin);
+      const local = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/.test(normalized);
       return cb(null, local);                                  // 未配置 → 仅本机前端
     }
-    return cb(null, ALLOWED.includes(origin));
+    return cb(null, ALLOWED.includes(normalized));
   },
+  methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
+  allowedHeaders: ['Content-Type', 'X-Guanwei-Token', 'Authorization'],
+  exposedHeaders: ['Retry-After'],
 }));
 app.use(express.json());
 
@@ -112,9 +126,11 @@ app.use('/api/divine', (req, res, next) => {
 });
 // 登录/注册：更严阈值（防口令爆破与脚本化抢注，2026-09 修 P1-3）
 const AUTH_RATE_LIMIT = { windowMs: 60_000, max: RATE_ENV('GUANWEI_RATE_AUTH', 10) };
+const DEMO_SESSION_RATE_LIMIT = { windowMs: 60_000, max: RATE_ENV('GUANWEI_RATE_DEMO_SESSION', 15) };
 const GENERIC_LIMIT = { windowMs: 60_000, max: RATE_ENV('GUANWEI_RATE_GENERIC', 120) };
 app.use('/api/users/login', rateLimit('login', AUTH_RATE_LIMIT));
 app.use('/api/users/register', rateLimit('register', AUTH_RATE_LIMIT));
+app.use('/api/users/demo-guest', rateLimit('demo-guest', DEMO_SESSION_RATE_LIMIT));
 app.use('/api/users', rateLimit('users', GENERIC_LIMIT));
 // 其余匿名计算端点（原不在任何桶内 → 可被无上限刷，2026-09 修 P0-5/P2-7）
 app.use('/api/tarot', rateLimit('tarot', GENERIC_LIMIT));
@@ -154,7 +170,14 @@ app.get('/api/health', (_req, res) => {
   // 只报账号数量与存储类型，不泄露账号名（隐私口径）
   let users: number | null = null;
   try { users = userCount(); } catch { /* 库不可读时保持 null */ }
-  res.json({ status: dataDirOk ? 'ok' : 'degraded', dataDir: dataDirOk ? 'ok' : 'readonly', store: 'sqlite', users, timestamp: Date.now() });
+  res.json({
+    status: dataDirOk ? 'ok' : 'degraded',
+    dataDir: dataDirOk ? 'ok' : 'readonly',
+    store: 'sqlite',
+    users,
+    demoGuest: isDemoGuestEnabled(),
+    timestamp: Date.now(),
+  });
 });
 
 app.use('/api/tarot', tarotRouter);
@@ -235,13 +258,22 @@ app.use((err: any, _req: express.Request, res: express.Response, _next: express.
   });
 });
 
-// 启动即初始化统一存储：建表 + 旧 db.json 一次性导入（幂等；失败不阻塞启动）
+// 启动即初始化统一存储：建表 + 旧 db.json 一次性导入 + 清理过期公开测试访客（幂等；失败不阻塞启动）
 try {
   initUsersStore();
+  const pruned = cleanupExpiredDemoGuests(DEMO_GUEST_PREFIX);
+  if (pruned > 0) console.log(`[store] 已清理过期公开测试访客: ${pruned} 个`);
   console.log(`[store] SQLite: ${DIVINE_DB}（账号 ${userCount()} 个）`);
 } catch (e: any) {
   console.error('[store] 初始化失败:', e?.message || e);
 }
+// 定期清理过期公开测试访客（每小时一次，绝不影响正式会员）
+setInterval(() => {
+  try {
+    const pruned = cleanupExpiredDemoGuests(DEMO_GUEST_PREFIX);
+    if (pruned > 0) console.log(`[store] 定期清理过期公开测试访客: ${pruned} 个`);
+  } catch { /* ignore */ }
+}, 60 * 60 * 1000).unref();
 
 const httpServer = app.listen(Number(PORT), HOST, () => {
   const addr = httpServer.address();

@@ -1,14 +1,42 @@
+# Render Production Blueprint — Guanwei Backend API
+# 注意：SQLite 持久化需挂载 Render Persistent Disk（Starter 方案 $7/月 + Disk $0.25/GB/月）。
+# 本配置默认不自动创建付费磁盘，确认预算后取消下方 disk 注释并将 plan 改为 starter。
 services:
   - type: web
-    name: guanwei-oracle-preview
-    runtime: docker
-    branch: feat/oracle-temple-multi-school-20261207
+    name: guanwei-api
+    runtime: node
+    branch: deploy/guanwei-dual-entry-preview-20261208
     region: singapore
     plan: free
-    dockerfilePath: ./Dockerfile.all
-    dockerContext: .
+    buildCommand: npm ci && npm run build:server
+    startCommand: npm run start:server
     healthCheckPath: /api/health
     autoDeployTrigger: commit
+    # 付费持久化磁盘配置（需 plan: starter 及以上，确认费用后启用）：
+    # disk:
+    #   name: guanwei-sqlite-data
+    #   mountPath: /var/data/guanwei
+    #   sizeGB: 1
     envVars:
+      - key: NODE_ENV
+        value: production
+      - key: HOST
+        value: 0.0.0.0
       - key: GUANWEI_DATA_DIR
-        value: /app/data
+        value: /var/data/guanwei
+      - key: GUANWEI_ALLOWED_ORIGINS
+        value: https://kevin781130-netizen.github.io
+      - key: GUANWEI_DEMO_GUEST
+        value: "true"
+      - key: GUANWEI_REQUIRE_TOKEN
+        value: "1"
+      - key: LLM_PROVIDER
+        sync: false
+      - key: LLM_DEEPSEEK_KEY
+        sync: false
+      - key: LLM_GEMINI_KEY
+        sync: false
+      - key: LLM_GROQ_KEY
+        sync: false
+      - key: LLM_QWEN_KEY
+        sync: false

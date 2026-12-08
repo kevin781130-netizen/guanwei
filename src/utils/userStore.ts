@@ -2,6 +2,7 @@
 // 注意：仅本地存储（localStorage），密码为演示级哈希，不适用于生产环境
 import type { GeoLocation } from '@core/types';
 import { claimTokenOf, clearClaimToken } from '../services/api';
+import { apiUrl } from '../services/apiBase';
 
 export interface UserProfile {
   birthDate: string;          // YYYY-MM-DD（公历）
@@ -21,6 +22,11 @@ export interface NamedProfile {
 }
 
 export const DEV_GUEST_USERNAME = 'dev_guest';
+export const DEMO_GUEST_PREFIX = 'demo_guest_';
+
+export function isDemoGuestUsername(username: string | undefined | null): boolean {
+  return typeof username === 'string' && username.startsWith(DEMO_GUEST_PREFIX);
+}
 
 export interface User {
   username: string;
@@ -30,18 +36,24 @@ export interface User {
   samples: NamedProfile[];   // 示例档案（命名保存）
   /** False only when the server has not yet confirmed a complete primary profile. */
   profileSaved?: boolean;
-  /** True only for backend-issued local development guest session. */
+  /** True for backend-issued guest sessions (dev_guest or demo_guest_*). */
   isGuest?: boolean;
+  /** True only for production-safe public demo guest session (Entry A). */
+  isDemoGuest?: boolean;
+}
+
+export function isDemoGuestUser(user: User | null | undefined): boolean {
+  return Boolean(user && (user.isDemoGuest || isDemoGuestUsername(user.username)));
 }
 
 const USERS_KEY = 'guanwei_users';
 
-// ===== 云同步（前后端联调：后端可用时自动同步） =====
-const API = '/api/users';
+// ===== 云同步（前后端联调：后端可用时自动同步，统一走 apiUrl） =====
+const API = apiUrl('/users');
 
 async function apiOk(): Promise<boolean> {
   try {
-    const res = await fetch('/api/health');
+    const res = await fetch(apiUrl('/health'));
     return res.ok;
   } catch { return false; }
 }
@@ -268,6 +280,63 @@ export async function ensureDevGuestSession(signal?: AbortSignal): Promise<User 
     return user;
   } catch {
     return null;
+  }
+}
+
+/**
+ * 正式环境公开测试访客会话（Entry A）：向后端 POST /api/users/demo-guest 请求或续用短效隔离凭据。
+ * - 若当前已是正式会员且未传 force=true，则绝不覆盖正式会员会话；
+ * - 若当前已是 demo_guest_*，则携带既有 token 续用同一隔离身份（刷新页面不丢资料与历史）。
+ */
+export async function ensureDemoGuestSession(opts: {
+  profile?: Partial<UserProfile>;
+  force?: boolean;
+  signal?: AbortSignal;
+} = {}): Promise<{ ok: boolean; user?: User; token?: string; message?: string }> {
+  const existing = currentUser();
+  const existingToken = sessionToken();
+  if (!opts.force && existing && existingToken && !existing.isGuest && !isDemoGuestUser(existing)) {
+    return { ok: true, user: existing, token: existingToken };
+  }
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  if (existing && existingToken && isDemoGuestUser(existing)) {
+    headers['X-Guanwei-Token'] = existingToken;
+  }
+  try {
+    const { res, data } = await authRequestJson(API + '/demo-guest', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(opts.profile ? { profile: opts.profile } : {}),
+    }, opts.signal);
+    if (!res.ok) {
+      if (existing && isDemoGuestUser(existing)) logout();
+      return { ok: false, message: authMessage(data, '无法建立公开测试会话，请确认后端服务已启动') };
+    }
+    const uname = typeof data?.user?.username === 'string' ? data.user.username : '';
+    if (data?.ok !== true || data?.demoGuest !== true || typeof data.token !== 'string' || !data.token || !isDemoGuestUsername(uname)) {
+      return { ok: false, message: '公开测试会话响应异常' };
+    }
+    if (opts.signal?.aborted) return { ok: false, message: '已取消' };
+    const users = loadUsers();
+    const old = users.find(x => x.username === uname);
+    const rawProfile = data.user.profile;
+    const user: User = {
+      username: uname,
+      passHash: '',
+      createdAt: old?.createdAt ?? Date.now(),
+      profile: formProfile(rawProfile),
+      profileSaved: hasPrimaryProfile(rawProfile),
+      isGuest: true,
+      isDemoGuest: true,
+      samples: (Array.isArray(data.user.samples) ? data.user.samples : []).filter((x: any) =>
+        x && typeof x.id === 'string' && typeof x.name === 'string' && hasPrimaryProfile(x.profile))
+        .map((x: any) => ({ id: x.id, name: x.name, profile: formProfile(x.profile) })),
+    };
+    saveUsers([...users.filter(x => x.username !== uname), user]);
+    setSession(uname, data.token);
+    return { ok: true, user, token: data.token };
+  } catch {
+    return { ok: false, message: '无法连接后端服务（公开测试会话未建立）' };
   }
 }
 

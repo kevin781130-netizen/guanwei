@@ -191,6 +191,28 @@ export function setRecords(username: string, records: Record<string, unknown>[])
   });
 }
 
+/** 清理已过期的公开测试访客账号及其占卜/仪式数据（绝不影响正式会员与 dev_guest） */
+export function cleanupExpiredDemoGuests(prefix: string, now = Date.now()): number {
+  ensureInit();
+  if (!prefix || !prefix.startsWith('demo_guest_')) return 0;
+  return withTx(() => {
+    const d = getDb();
+    const expired = d.prepare(
+      'SELECT username FROM users WHERE username LIKE ? AND pass_hash = \'\' AND token_expires IS NOT NULL AND token_expires < ?'
+    ).all(prefix + '%', now) as { username: string }[];
+    if (!expired.length) return 0;
+    const delRituals = d.prepare('DELETE FROM ritual_runs WHERE username = ?');
+    const delDivs = d.prepare('DELETE FROM divinations WHERE username = ?');
+    const delUser = d.prepare('DELETE FROM users WHERE username = ?');
+    for (const row of expired) {
+      delRituals.run(row.username);
+      delDivs.run(row.username);
+      delUser.run(row.username);
+    }
+    return expired.length;
+  });
+}
+
 // ─── 旧 JSON 库一次性导入 ───
 const IMPORT_MARK = 'users_imported_from_json';
 let inited = false;

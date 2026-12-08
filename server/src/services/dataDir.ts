@@ -24,8 +24,8 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
  */
 /** 选择数据目录：env > 用户主目录（推荐）> 项目内 server/data（受限环境回退，仍受三重发布守卫保护） */
 function pickDataDir(): string {
-  const envDir = process.env.GUANWEI_DATA_DIR;
-  if (envDir) return envDir;
+  const envDir = (process.env.GUANWEI_DATA_DIR || '').trim();
+  if (envDir) return path.resolve(envDir);
   const home = path.join(os.homedir(), '.guanwei', 'data');
   try {
     fs.mkdirSync(home, { recursive: true });
@@ -39,11 +39,12 @@ function pickDataDir(): string {
 }
 
 export const DATA_DIR = pickDataDir();
-/** 兼容迁移源（按序尝试）：曾经使用过的项目内目录 */
-const LEGACY_DIRS = [
-  path.join(__dirname, '..', '..', 'data'),   // server/data（1.3.3 过渡路径）
-  path.join(__dirname, '..', 'data'),         // server/src/data（1.1.1–1.3.2 旧路径）
-];
+/** 兼容迁移源（按序尝试）：曾经使用过的项目内目录（兼容源码运行与 dist-bundle 打包运行） */
+const LEGACY_DIRS = Array.from(new Set([
+  path.join(__dirname, '..', '..', 'data'),   // server/data（从 server/src/services 解析）
+  path.join(__dirname, '..', 'data'),         // server/data（从 server/dist-bundle 解析）或 server/src/data
+  path.join(__dirname, '..', 'src', 'data'),  // server/src/data（从 server/dist-bundle 解析）
+]));
 
 /** 解析数据文件路径（含旧目录一次性迁移） */
 export function dataFile(name: string): string {

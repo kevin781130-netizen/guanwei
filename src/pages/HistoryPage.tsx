@@ -1,8 +1,10 @@
 // 占问记录：列表（按术筛选/搜索/删除）+ 详情（复用九术结果渲染回看）
 import { matchesChinese } from '@/i18n/locale';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { getRecords, deleteRecord, getRecord } from '@/utils/recordStore';
+import { currentUser, sessionToken } from '@/utils/userStore';
+import { apiDivineHistory, apiDivineDelete } from '@/services/api';
 import { artPairOf } from '@/arts/registry';
 import { artById } from '@/data/arts';
 import SongSelect from '@/components/SongSelect';
@@ -62,6 +64,17 @@ export default function HistoryPage() {
   }
 
   const records = useMemo(() => getRecords(), [tick, artFilter, search]);
+  const user = currentUser();
+  const token = sessionToken();
+  const [serverHistory, setServerHistory] = useState<{ divineId: string; artId: string; question: string | null; createdAt: number; hasReport: boolean; status: string }[]>([]);
+  useEffect(() => {
+    if (!user || !token || id) { setServerHistory([]); return; }
+    let alive = true;
+    apiDivineHistory(user.username).then(res => {
+      if (alive && Array.isArray(res?.list)) setServerHistory(res.list);
+    }).catch(() => {});
+    return () => { alive = false; };
+  }, [user?.username, token, tick, id]);
   const [profileFilter] = useState('all');
   const filtered = records.filter(r => {
     if (profileFilter !== 'all' && (r.profileId || 'main') !== profileFilter) return false;
@@ -72,24 +85,60 @@ export default function HistoryPage() {
     }
     return true;
   });
+  const filteredServer = serverHistory.filter(r => {
+    if (artFilter !== 'all' && r.artId !== artFilter) return false;
+    if (search) {
+      const art = artById(r.artId);
+      if (!matchesChinese(art?.name || '', search) && !r.divineId.includes(search) && !(r.question && matchesChinese(r.question, search))) return false;
+    }
+    return true;
+  });
 
   return (
     <div className="wrap" style={{ paddingTop: 'var(--sp-7)', paddingBottom: 'var(--sp-6)' }}>
       <div className="section-eyebrow">留痕 · Records</div>
       <h2 className="section-title" style={{ marginTop: '.8rem' }}>占问记录</h2>
-      <p className="section-note">每问留痕，观照来时路。共 {records.length} 次占问（本地上限 200 条）。</p>
+      <p className="section-note">每问留痕，观照来时路。共 {records.length} 次占问（本地上限 200 条）· 服务端 SQLite 已存 {serverHistory.length} 条。<Link to="/oracle/history" style={{ marginLeft: '.6rem' }}>查看神谕之殿仪式典藏 →</Link></p>
 
       <div className="field-row" style={{ marginTop: 'var(--sp-3)', gridTemplateColumns: '1fr 1fr' }}>
         <div className="field"><input className="input-line" placeholder="搜术名…" value={search} onChange={e => setSearch(e.target.value)} /></div>
         <div className="field"><SongSelect value={artFilter} options={[{ value: 'all', label: '全部九术' }, ...['bazi', 'ziwei', 'qimen', 'meihua', 'liuyao', 'liuren', 'xiaoliuren', 'astrology', 'tarot'].map(a => ({ value: a, label: artById(a)?.name || a }))]} onChange={setArtFilter} /></div>
       </div>
 
-      {filtered.length === 0 ? (
+      {filteredServer.length > 0 && (
+        <div className="mt-4">
+          <h3 className="tiny muted" style={{ marginBottom: 'var(--sp-2)' }}>服务端持久化记录（SQLite · {user?.username}）</h3>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill,minmax(300px,1fr))', gap: 'var(--sp-3)' }}>
+            {filteredServer.map(r => {
+              const art = artById(r.artId);
+              return (
+                <div className="result-card" key={r.divineId} style={{ marginBottom: 0, display: 'flex', flexDirection: 'column' }}>
+                  <h3 style={{ fontSize: '1rem' }}>{art?.name || r.artId}</h3>
+                  <div className="tiny muted">{formatTime(r.createdAt)} · <code translate="no">{r.divineId}</code></div>
+                  <p className="result-text" style={{ flex: 1 }}>{r.question || '常规排盘'}</p>
+                  <div style={{ display: 'flex', gap: '.6rem', marginTop: 'var(--sp-1)' }}>
+                    <span className="pill cool">{r.hasReport ? '含 AI 报告' : '已存盘面'}</span>
+                    {user && (
+                      <button className="pill hot" onClick={async () => {
+                        if (await apiDivineDelete(r.divineId, user.username)) {
+                          setServerHistory(prev => prev.filter(x => x.divineId !== r.divineId));
+                        }
+                      }}>删 除</button>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {filtered.length === 0 && filteredServer.length === 0 ? (
         <div className="result-placeholder" style={{ marginTop: 'var(--sp-5)' }}>
           <div className="glyph">痕</div>
-          <p>{records.length ? '无契合之占 · 请易词再寻' : '尚无占问记录 · 诚心一问，方始留痕'}</p>
+          <p>{records.length || serverHistory.length ? '无契合之占 · 请易词再寻' : '尚无占问记录 · 诚心一问，方始留痕'}</p>
         </div>
-      ) : (
+      ) : filtered.length > 0 ? (
         <div className="mt-4" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill,minmax(300px,1fr))', gap: 'var(--sp-3)' }}>
           {filtered.map(r => {
             const art = artById(r.artId);
@@ -107,7 +156,7 @@ export default function HistoryPage() {
             );
           })}
         </div>
-      )}
+      ) : null}
     </div>
   );
 }

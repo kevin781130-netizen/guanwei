@@ -5,6 +5,7 @@ import { apiDivineHistory, apiDivineDetail, apiDivineDelete, downloadReport } fr
 import ReportView from '@/components/ReportView';
 import {
   authenticateOnline, savePrimaryProfileOnline, sessionToken, logout, currentUser,
+  isDemoGuestUser,
   updateSampleProfile, removeSampleProfile, promoteSampleProfile,
   type UserProfile, type NamedProfile,
 } from '@/utils/userStore';
@@ -19,7 +20,9 @@ export default function AuthPage() {
   const confirm = useConfirm();
   const [, tick] = useState(0);
   const refresh = () => tick(x => x + 1);
-  const user = currentUser();
+  const rawUser = currentUser();
+  const isDemoGuest = isDemoGuestUser(rawUser);
+  const user = isDemoGuest ? null : rawUser;
   const [mode, setMode] = useState<'login' | 'register' | 'profile'>(user ? 'profile' : 'register');
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
@@ -107,9 +110,14 @@ export default function AuthPage() {
   if (!user) {
     return (
       <div className="wrap page-compact" style={{ paddingBottom: 'var(--sp-6)', maxWidth: 560 }}>
-        <div className="section-eyebrow">入馆 · Gate</div>
+        <div className="section-eyebrow">入馆 · 正式会员版 · Gate</div>
         <h2 className="section-title" style={{ marginTop: '.8rem' }}>观微入馆</h2>
         <p className="section-note">录生辰档案，每日星运可依君而示；占问留痕，各归其馆。</p>
+        {isDemoGuest && (
+          <p role="status" className="tiny" style={{ marginTop: '.6rem', padding: '.6rem .8rem', border: '1px dashed var(--line-soft)', borderRadius: 'var(--r-sm)' }}>
+            当前处于公开测试访客会话（{rawUser?.username}）。注册或登录正式会员后将切换至独立会员空间，与测试资料完全隔离。
+          </p>
+        )}
         <form className="altar-panel" style={{ position: 'static', marginTop: 'var(--sp-4)' }} onSubmit={event => { event.preventDefault(); void submit(); }}>
           <div className="btn-row" style={{ marginBottom: 'var(--sp-3)' }}>
             <button type="button" className={"btn-seal " + (mode === 'register' ? '' : 'btn-ghost')} style={{ fontSize: '.9rem', padding: '.45rem 1.2rem' }} disabled={busy} onClick={() => { setMode('register'); setMsg(''); }}>注 册</button>

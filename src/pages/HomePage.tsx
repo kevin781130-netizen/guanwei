@@ -50,11 +50,14 @@ export default function HomePage() {
             静气凝神，焚香默坐，方得片刻清明。
           </p>
           <div className="hero-actions fade-up delay-3">
-            <SealButton to="/" onClick={() => document.getElementById('home-arts')?.scrollIntoView({ behavior: 'smooth' })}>
+            <SealButton to="/demo">
+              公开测试版（免注册）
+            </SealButton>
+            <SealButton to="/auth" ghost>正式会员入馆</SealButton>
+            <SealButton to="/oracle" ghost>开启神谕仪式</SealButton>
+            <SealButton to="/" ghost onClick={() => document.getElementById('home-arts')?.scrollIntoView({ behavior: 'smooth' })}>
               入九术之门
             </SealButton>
-            <SealButton to="/art/bazi" ghost>先问八字</SealButton>
-            <SealButton to="/oracle" ghost>开启神谕仪式</SealButton>
           </div>
           <ScrollHint />
           <div className="hero-vert" aria-hidden="true">
