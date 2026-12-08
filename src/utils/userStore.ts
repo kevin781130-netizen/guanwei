@@ -20,6 +20,8 @@ export interface NamedProfile {
   profile: UserProfile;
 }
 
+export const DEV_GUEST_USERNAME = 'dev_guest';
+
 export interface User {
   username: string;
   passHash: string;
@@ -28,6 +30,8 @@ export interface User {
   samples: NamedProfile[];   // 示例档案（命名保存）
   /** False only when the server has not yet confirmed a complete primary profile. */
   profileSaved?: boolean;
+  /** True only for backend-issued local development guest session. */
+  isGuest?: boolean;
 }
 
 const USERS_KEY = 'guanwei_users';
@@ -214,6 +218,56 @@ export async function savePrimaryProfileOnline(profile: UserProfile): Promise<Au
     return { ok: true, message: '主档案已存', user: saved };
   } catch {
     return { ok: false, message: '档案保存失败，请确认后端运行后重试' };
+  }
+}
+
+/**
+ * 本机开发访客自动引导：向后端 POST /api/users/dev-guest 请求访客凭据。
+ * - 后端未开启 DEV_AUTH_BYPASS（或 NODE_ENV=production）时返回 403，前端静默保持正常会员模式；
+ * - 若本地残留旧 dev_guest 会话但后端已关闭 bypass，自动清除失效的访客会话；
+ * - 若已登录正式会员，绝不覆盖正式会员会话。
+ */
+export async function ensureDevGuestSession(signal?: AbortSignal): Promise<User | null> {
+  const existing = currentUser();
+  const existingToken = sessionToken();
+  if (existing && existingToken && existing.username !== DEV_GUEST_USERNAME && !existing.isGuest) {
+    return existing;
+  }
+  const before = localStorage.getItem(SESSION_KEY);
+  try {
+    const { res, data } = await authRequestJson(API + '/dev-guest', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+    }, signal);
+    if (!res.ok) {
+      if (existing && (existing.username === DEV_GUEST_USERNAME || existing.isGuest) && localStorage.getItem(SESSION_KEY) === before) {
+        logout();
+      }
+      return null;
+    }
+    if (data?.ok !== true || data?.guest !== true || typeof data.token !== 'string' || !data.token || data.user?.username !== DEV_GUEST_USERNAME) {
+      return null;
+    }
+    if (signal?.aborted || localStorage.getItem(SESSION_KEY) !== before) return null;
+    const users = loadUsers();
+    const old = users.find(x => x.username === DEV_GUEST_USERNAME);
+    const rawProfile = data.user.profile;
+    const user: User = {
+      username: DEV_GUEST_USERNAME,
+      passHash: '',
+      createdAt: old?.createdAt ?? Date.now(),
+      profile: formProfile(rawProfile),
+      profileSaved: hasPrimaryProfile(rawProfile),
+      isGuest: true,
+      samples: (Array.isArray(data.user.samples) ? data.user.samples : []).filter((x: any) =>
+        x && typeof x.id === 'string' && typeof x.name === 'string' && hasPrimaryProfile(x.profile))
+        .map((x: any) => ({ id: x.id, name: x.name, profile: formProfile(x.profile) })),
+    };
+    saveUsers([...users.filter(x => x.username !== DEV_GUEST_USERNAME), user]);
+    setSession(DEV_GUEST_USERNAME, data.token);
+    return user;
+  } catch {
+    return null;
   }
 }
 

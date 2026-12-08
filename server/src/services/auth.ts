@@ -8,6 +8,28 @@ import { getUserByToken, tokenMatches, type UserRow } from './usersStore.js';
 
 export interface TokenUser { username: string; user: UserRow }
 
+/** 本机开发访客模式专用隔离名号（绝不具 Admin 权限，与正式会员完全隔离） */
+export const DEV_GUEST_USERNAME = 'dev_guest';
+
+/** 开发访客模式总闸门：默认 false；NODE_ENV=production 时强制禁止，绝不可绕过 */
+export function isDevAuthBypassEnabled(): boolean {
+  if (process.env.NODE_ENV === 'production') return false;
+  return process.env.DEV_AUTH_BYPASS === 'true';
+}
+
+/** 严格回环来源判定（仅 127.0.0.1 / ::1；拒绝 LAN、公网与伪造 X-Forwarded-For） */
+export function isLoopbackOrigin(req: any): boolean {
+  const isLoopback = (ip: string) => ip === '127.0.0.1' || ip === '::1';
+  const sockRaw = String(req.socket?.remoteAddress || '');
+  const sockIp = sockRaw.replace(/^::ffff:/, '');
+  if (!isLoopback(sockIp)) return false;
+  if (req.ip) {
+    const reqIp = String(req.ip).replace(/^::ffff:/, '');
+    if (!isLoopback(reqIp)) return false;
+  }
+  return true;
+}
+
 /** 请求携带的 token → 用户（无 token / 不匹配 / 已过期 → null） */
 export function resolveTokenUser(req: any): TokenUser | null {
   const tk = String(req.headers['x-guanwei-token'] || '');
@@ -15,6 +37,11 @@ export function resolveTokenUser(req: any): TokenUser | null {
   try {
     const user = getUserByToken(tk);   // 存储：统一 SQLite（含恒时比较）
     if (!user) return null;
+    // 开发访客凭据仅在 DEV_AUTH_BYPASS=true（非 production）且严格 loopback 时生效；
+    // 关闭开发模式后立即失效，绝不与正式会员凭据混用
+    if (user.username === DEV_GUEST_USERNAME) {
+      if (!isDevAuthBypassEnabled() || !isLoopbackOrigin(req)) return null;
+    }
     // 过期策略（2026-11-26 修）：
     //   · 正式账号：过期即失效（重新登录换新）
     //   · 占位账号：本机/内网来源下不过期——它没有登录入口，过期会让用户永久卡死；

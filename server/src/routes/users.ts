@@ -6,7 +6,9 @@ import {
   mergeProfile, addSample, removeSample, setRecords,
   newToken, tokenMatches, type UserRow,
 } from '../services/usersStore.js';
-import { isTrustedOrigin } from '../services/auth.js';
+import {
+  DEV_GUEST_USERNAME, isDevAuthBypassEnabled, isLoopbackOrigin, isTrustedOrigin,
+} from '../services/auth.js';
 
 function scryptAsync(pw: string, salt: Buffer, keylen: number): Promise<Buffer> {
   return new Promise((resolve, reject) => {
@@ -94,12 +96,75 @@ function publicUser(user: UserRow) {
   return { username: user.username, profile: user.profile, samples: user.samples };
 }
 
+const DEV_GUEST_DEFAULT_PROFILE: Record<string, unknown> = {
+  birthDate: '1990-06-15',
+  birthTime: '12:00',
+  birthHourIndex: 6,
+  gender: '男',
+  location: null,
+};
+
+function hasCompleteBirthProfile(p: Record<string, unknown> | undefined): boolean {
+  if (!p || typeof p !== 'object') return false;
+  return typeof p.birthDate === 'string' && /^\d{4}-\d{1,2}-\d{1,2}$/.test(p.birthDate)
+    && (p.gender === '男' || p.gender === '女')
+    && (p.birthTimeUnknown === true || (typeof p.birthTime === 'string' && /^(?:[01]?\d|2[0-3]):[0-5]\d$/.test(p.birthTime))
+      || (Number.isInteger(p.birthHourIndex) && Number(p.birthHourIndex) >= 0 && Number(p.birthHourIndex) <= 11));
+}
+
 const router = Router();
+
+// 本机开发访客入口：仅在 DEV_AUTH_BYPASS=true（且 NODE_ENV !== 'production'）与严格 loopback 下可用
+router.post('/dev-guest', (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  if (!isDevAuthBypassEnabled()) {
+    return res.status(403).json({ error: 'DEV_AUTH_BYPASS_DISABLED', message: '开发访客模式未启用' });
+  }
+  if (!isLoopbackOrigin(req)) {
+    return res.status(403).json({ error: 'DEV_AUTH_BYPASS_LOOPBACK_ONLY', message: '开发访客模式仅允许本机回环访问' });
+  }
+  const expires = Date.now() + TOKEN_TTL;
+  let user = getUser(DEV_GUEST_USERNAME);
+  if (!user) {
+    const token = newToken();
+    createUserIfAbsent({
+      username: DEV_GUEST_USERNAME,
+      passHash: '',
+      profile: DEV_GUEST_DEFAULT_PROFILE,
+      token,
+      tokenExpires: expires,
+    });
+    user = getUser(DEV_GUEST_USERNAME);
+  }
+  if (!user) return res.status(500).json({ error: 'DEV_GUEST_INIT_FAILED' });
+
+  // 确保 Guest 拥有完整初始主档案（不覆盖用户后续修改）
+  if (!hasCompleteBirthProfile(user.profile)) {
+    mergeProfile(DEV_GUEST_USERNAME, DEV_GUEST_DEFAULT_PROFILE);
+    user = getUser(DEV_GUEST_USERNAME) || user;
+  }
+
+  // 复用有效随机 token（刷新/多标签页不互踢），仅在缺失或过期时轮换
+  let token = user.token || '';
+  if (!token || (user.tokenExpires != null && Date.now() > user.tokenExpires)) {
+    token = newToken();
+    rotateToken(DEV_GUEST_USERNAME, token, expires);
+  }
+  return res.json({
+    ok: true,
+    guest: true,
+    role: 'guest',
+    isAdmin: false,
+    token,
+    user: publicUser(user),
+  });
+});
 
 // 注册（正式注册 / 占位账号凭 claimToken 升级）
 router.post('/register', async (req, res) => {
   const { username, password, profile } = req.body;
   const name = String(username || '').trim();
+  if (name === DEV_GUEST_USERNAME) return res.status(403).json({ error: 'DEV_GUEST_RESERVED', message: '此名号为开发访客保留名号' });
   if (name.length < 2) return res.status(400).json({ error: '名号至少二字' });
   if (name.length > 24) return res.status(400).json({ error: '名号至多二十四字' });
   if (!password || String(password).length < 8) return res.status(400).json({ error: '密语至少八位' });
@@ -138,6 +203,7 @@ router.post('/register', async (req, res) => {
 router.post('/login', async (req, res) => {
   const { username, password } = req.body;
   const name = String(username || '').trim();
+  if (name === DEV_GUEST_USERNAME) return res.status(403).json({ error: 'DEV_GUEST_RESERVED', message: '此名号为开发访客保留名号' });
   const user = getUser(name);
   // 名号不存在也走一次等价 scrypt，避免时序差异泄露账号是否存在（P2-2）
   const ok = await verifyPassword(String(password || ''), user ? user.passHash : 'scrypt$' + '0'.repeat(32) + '$' + '0'.repeat(128));
@@ -160,6 +226,9 @@ function requireOwner(req: any, res: any, next: any): void {
   const token = String(req.headers['x-guanwei-token'] || '');
   const user = getUser(username);
   if (!user) return res.status(404).json({ error: '馆中无此人' });
+  if (user.username === DEV_GUEST_USERNAME && (!isDevAuthBypassEnabled() || !isLoopbackOrigin(req))) {
+    return res.status(401).json({ error: 'AUTH_REQUIRED', message: '开发访客模式已关闭，请使用正式账号登录' });
+  }
   if (!tokenMatches(user, token, { trustedOrigin: isTrustedOrigin(req) })) {
     return res.status(401).json({
       error: 'AUTH_REQUIRED',
