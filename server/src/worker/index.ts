@@ -6,6 +6,7 @@ import { chartCalc, CHART_ARTS } from '../../../shared/core/engine/chart.js';
 import { activeProvider,providerStatus } from '../services/llmProvider.js';
 import { authenticate,userRoute } from './auth.js';
 import { statelessRoute } from './stateless.js';
+import { aiRoute } from './ai.js';
 import { oracleRoute,aiEnabled } from './oracle.js';
 import { allowedOrigin,cors,fail,json,readBody,type WorkerEnv } from './http.js';
 
@@ -39,6 +40,9 @@ async function handle(request:Request,env:WorkerEnv){
   if((group==='ai'||isOracle&&request.method==='POST'&&(['run','resume','interpret','dialogue'].some(x=>oraclePath.includes(x))))){
     if(!(await env.AI_LIMIT.limit({key:'ai-ip:'+ip})).success||!(await env.AI_LIMIT.limit({key:'ai-user:'+owner.username})).success)return fail(429,'RATE_LIMITED');
   }
+  if(group==='ai'&&action==='interpret'&&request.method==='POST'&&(path.length===3||(path.length===4&&path[3]==='stream'))){
+    return aiRoute(request,env,createDivinationRepository(db),owner,path.slice(2),body);
+  }
   if(isOracle)return oracleRoute(request,env,createRitualRepository(db),owner,oraclePath,body);
   if(group==='divine'){
     const div=createDivinationRepository(db);
@@ -65,7 +69,7 @@ async function handle(request:Request,env:WorkerEnv){
     if(path.length===3&&request.method==='DELETE')return await div.deleteDivination(action,owner.username)?json({ok:true}):fail(404,'DIVINE_NOT_FOUND');
   }
   // No fake report/stream success. Legacy nine-art AI and other routes remain pending.
-  if(group==='ai'&&request.method==='POST'&&action==='interpret'&&(path.length===3||(path.length===4&&path[3]==='stream')))return aiEnabled(env)?fail(501,'WORKER_AI_PORT_PENDING'):fail(503,'AI_UNCONFIGURED');
+
   return fail(404,'API_NOT_FOUND');
 }
 export default {

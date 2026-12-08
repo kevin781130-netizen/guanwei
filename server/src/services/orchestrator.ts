@@ -80,6 +80,7 @@ export async function orchestrateZiweiDeep(
   question: string | undefined,
   schemaTemplate: string,
   gender?: string,
+  options: { signal?: AbortSignal } = {},
 ): Promise<{ full: string; steps: string[] }> {
   const brief = chartBrief('ziwei', resultRaw);
   const duanyu = duanyuPromptBlock('ziwei', resultRaw);
@@ -93,7 +94,7 @@ export async function orchestrateZiweiDeep(
   const prior: string[] = [];
   for (const [i, step] of STEPS.entries()) {
     const msgs = stepMessages('紫微斗数专家', step, brief, prior, question);
-    const text = await chatOnce(msgs as any);
+    const text = await chatOnce(msgs as any, { signal: options.signal });
     const pts = parsePoints(text);
     prior.push(pts.join('；'));
     steps.push(pts.join('；'));
@@ -101,6 +102,6 @@ export async function orchestrateZiweiDeep(
   }
   // 汇总步：含断语引证
   const finalSys = finalMessages('紫微斗数专家', '紫微斗数', schemaTemplate, brief + (duanyu ? '\n' + duanyu : ''), prior, question, gender);
-  const full = await chatOnce(finalSys as any);
+  const full = await chatOnce(finalSys as any, { signal: options.signal });
   return { full, steps };
 }

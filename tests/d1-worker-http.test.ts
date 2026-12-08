@@ -1,6 +1,6 @@
 // @vitest-environment node
 // D1-shaped binding double over real in-memory SQLite; NOT an actual Worker/D1 runtime test.
-import {describe,it,expect} from 'vitest';
+import {describe,it,expect,vi} from 'vitest';
 import {createRequire} from 'node:module';
 import {readFileSync} from 'node:fs';
 import worker from '../server/src/worker/index';
@@ -69,5 +69,61 @@ describe('Worker HTTP contract on D1 binding double',()=>{
     expect(manifest.npcRoles).toHaveLength(3);
     const cards=await (await call('/api/tarot/cards')).json() as any;
     expect(cards.cards.length).toBeGreaterThan(0);
+  }));
+});
+
+
+describe('Worker AI interpretation',()=>{
+  it('streams provider output and persists only a quality-accepted report',()=>fixture(async(call,env)=>{
+    const oldProvider=process.env.LLM_PROVIDER,oldKey=process.env.LLM_GROQ_KEY;
+    process.env.LLM_PROVIDER='groq';process.env.LLM_GROQ_KEY='test-only-key';
+    env.GUANWEI_ENABLE_AI='true';
+    const guest=await (await call('/api/users/demo-guest','POST',{})).json() as any;
+    const divine=await (await call('/api/divine','POST',{artId:'tarot',inputs:{spread:'three'},question:'這次應如何整理方向？'},guest.token)).json() as any;
+    const report={title:'觀微解讀報告',overview:'這是一段足夠完整的總覽內容，用來說明報告核心判斷。',rawReading:{summary:'這是依據實際盤面生成的原始解讀摘要，包含關鍵事實。',keyPoints:['盤面事實一']},situation:'當前處境存在多重因素交織，需要先辨明事實再作選擇。',trend:'近期宜整理資源，中期觀察變化，遠期再決定長期方向。',timing:'時機判斷應結合實際條件，不宜將單一日期視為必然結果。',advice:'建議先核實資訊，再逐步執行，並保留調整空間。',conclusion:'以上內容僅供參考，不構成現實決策依據。',disclaimer:'凡占問所得，僅供修身養性、怡情遣興之用，不構成決策依據。'};
+    const text=JSON.stringify(report),encoder=new TextEncoder();let calls=0;
+    vi.stubGlobal('fetch',vi.fn(async()=>{
+      calls++;
+      if(calls===1)return new Response(JSON.stringify({choices:[{message:{content:'{"chartSummary":"盤面已整理","keyFacts":["事實一"]}'}}]}),{headers:{'Content-Type':'application/json'}});
+      const frames='data: '+JSON.stringify({choices:[{delta:{content:text},finish_reason:null}]})+'\n'+'data: '+JSON.stringify({choices:[{delta:{},finish_reason:'stop'}]})+'\n'+'data: [DONE]\n\n';
+      return new Response(new ReadableStream({start(c){c.enqueue(encoder.encode(frames));c.close();}}),{headers:{'Content-Type':'text/event-stream'}});
+    }));
+    try{
+      const response=await call('/api/ai/interpret/stream','POST',{artId:'tarot',divineId:divine.divineId,question:'這次應如何整理方向？'},guest.token);
+      const events=await response.text();
+      expect(response.status).toBe(200);expect(events).toContain('"type":"done"');expect(events).toContain('"quality":"ok"');expect(calls).toBe(2);
+      const stored=await (await call('/api/divine/'+divine.divineId,'GET',undefined,guest.token)).json() as any;
+      expect(stored.reportQuality).toBe('ok');expect(stored.report.situation).toContain('當前處境');
+    }finally{
+      vi.unstubAllGlobals();
+      if(oldProvider===undefined)delete process.env.LLM_PROVIDER;else process.env.LLM_PROVIDER=oldProvider;
+      if(oldKey===undefined)delete process.env.LLM_GROQ_KEY;else process.env.LLM_GROQ_KEY=oldKey;
+    }
+  }));
+  it('aborts the upstream provider request when the SSE consumer cancels',()=>fixture(async(call,env)=>{
+    const oldProvider=process.env.LLM_PROVIDER,oldKey=process.env.LLM_GROQ_KEY;
+    process.env.LLM_PROVIDER='groq';process.env.LLM_GROQ_KEY='test-only-key';env.GUANWEI_ENABLE_AI='true';
+    const guest=await (await call('/api/users/demo-guest','POST',{})).json() as any;
+    const divine=await (await call('/api/divine','POST',{artId:'tarot',inputs:{spread:'three'}},guest.token)).json() as any;
+    const encoder=new TextEncoder();let calls=0;let upstreamSignal:AbortSignal|undefined;let upstreamController:ReadableStreamDefaultController<Uint8Array>|undefined;
+    vi.stubGlobal('fetch',vi.fn(async(_url:any,init:any)=>{
+      calls++;
+      if(calls===1)return new Response(JSON.stringify({choices:[{message:{content:'{"chartSummary":"盤面已整理"}'}}]}),{headers:{'Content-Type':'application/json'}});
+      upstreamSignal=init.signal;
+      return new Response(new ReadableStream({start(c){upstreamController=c;c.enqueue(encoder.encode('data: '+JSON.stringify({choices:[{delta:{content:'{'},finish_reason:null}]})+'\n'));init.signal?.addEventListener('abort',()=>{try{c.error(new Error('upstream aborted'));}catch{}},{once:true});}}),{headers:{'Content-Type':'text/event-stream'}});
+    }));
+    try{
+      const response=await call('/api/ai/interpret/stream','POST',{artId:'tarot',divineId:divine.divineId},guest.token);
+      const reader=response.body!.getReader();
+      await reader.read(); // start
+      await reader.read(); // first provider chunk
+      await reader.cancel();
+      expect(upstreamSignal?.aborted).toBe(true);
+    }finally{
+      try{upstreamController?.error(new Error('test cleanup'));}catch{}
+      vi.unstubAllGlobals();
+      if(oldProvider===undefined)delete process.env.LLM_PROVIDER;else process.env.LLM_PROVIDER=oldProvider;
+      if(oldKey===undefined)delete process.env.LLM_GROQ_KEY;else process.env.LLM_GROQ_KEY=oldKey;
+    }
   }));
 });

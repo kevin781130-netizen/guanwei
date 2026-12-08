@@ -74,7 +74,7 @@ async function callOpenAI(cfg: ProviderConfig, messages: ChatMessage[], stream: 
 
 async function callGoogle(cfg: ProviderConfig, messages: ChatMessage[], stream: boolean, limits: RequestLimits = {}): Promise<Response> {
   const model = process.env[cfg.modelEnv || ''] || cfg.defaultModel;
-  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
+  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${model}:${stream ? 'streamGenerateContent?alt=sse' : 'generateContent'}`;
   // 合并 messages 为 Google 格式：system → systemInstruction，其余 → contents
   const system = messages.filter(m => m.role === 'system').map(m => m.content).join('\n\n');
   const contents = messages.filter(m => m.role !== 'system').map(m => ({
@@ -89,24 +89,37 @@ async function callGoogle(cfg: ProviderConfig, messages: ChatMessage[], stream: 
     body: JSON.stringify({
       systemInstruction: system ? { parts: [{ text: system }] } : undefined,
       contents,
-      ...(stream ? { stream: true } : {}),
       generationConfig: { temperature: 0.8, responseMimeType: 'application/json', ...(limits.maxTokens === undefined ? {} : { maxOutputTokens: limits.maxTokens }) },
     }),
   });
 }
 
 // 瞬时错误重试（429/5xx/网络），最多 2 次
-async function withRetry<T>(fn: () => Promise<T>, label: string): Promise<T> {
+async function waitRetry(ms: number, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) throw new Error('AI_ABORTED');
+  await new Promise<void>((resolve, reject) => {
+    const finish = () => { signal?.removeEventListener('abort', abort); resolve(); };
+    const timer = setTimeout(finish, ms);
+    const abort = () => { clearTimeout(timer); signal?.removeEventListener('abort', abort); reject(new Error('AI_ABORTED')); };
+    signal?.addEventListener('abort', abort, { once: true });
+    if (signal?.aborted) abort();
+  });
+}
+
+// Transient upstream failures retry at most twice. A disconnected client never starts another attempt.
+async function withRetry<T>(fn: () => Promise<T>, label: string, signal?: AbortSignal): Promise<T> {
   let lastErr: any;
   for (let attempt = 0; attempt < 3; attempt++) {
+    if (signal?.aborted) throw new Error('AI_ABORTED');
     try {
       return await fn();
     } catch (e: any) {
+      if (signal?.aborted || e?.name === 'AbortError') throw new Error('AI_ABORTED');
       lastErr = e;
-      if (!/AI_HTTP_(429|5\d\d)/.test(e.message || '')) throw e;   // 400 属请求体错误，重试必然再失败
+      if (!/AI_HTTP_(429|5\d\d)/.test(e?.message || '')) throw e;
       if (attempt < 2) {
         console.warn('[llm] ' + label + ' 第 ' + (attempt + 1) + ' 次失败(' + e.message + ')，重试…');
-        await new Promise(r => setTimeout(r, 1500 * (attempt + 1)));
+        await waitRetry(1500 * (attempt + 1), signal);
       }
     }
   }
@@ -178,11 +191,16 @@ export async function chatOnceBounded(messages: ChatMessage[], options: BoundedC
 }
 
 // 非流式调用：返回完整文本
-export async function chatOnce(messages: ChatMessage[], options: { retry?: boolean } = {}): Promise<string> {
+export interface ChatOnceOptions { retry?: boolean; signal?: AbortSignal }
+
+// Non-streaming call with optional request cancellation.
+export async function chatOnce(messages: ChatMessage[], options: ChatOnceOptions = {}): Promise<string> {
   const cfg = activeProvider();
   if (!cfg) throw new Error('AI_UNCONFIGURED');
   const request = async () => {
-    const r0 = cfg.kind === 'google' ? await callGoogle(cfg, messages, false) : await callOpenAI(cfg, messages, false);
+    if (options.signal?.aborted) throw new Error('AI_ABORTED');
+    const limits = { signal: options.signal };
+    const r0 = cfg.kind === 'google' ? await callGoogle(cfg, messages, false, limits) : await callOpenAI(cfg, messages, false, limits);
     if (!r0.ok) {
       if (options.retry !== false) {
         const body = await r0.text().catch(() => '');
@@ -195,11 +213,12 @@ export async function chatOnce(messages: ChatMessage[], options: { retry?: boole
     }
     return r0;
   };
-  const res = options.retry === false ? await request() : await withRetry(request, 'chatOnce');
+  const res = options.retry === false ? await request() : await withRetry(request, 'chatOnce', options.signal);
+  if (options.signal?.aborted) throw new Error('AI_ABORTED');
   const data = await res.json();
+  if (options.signal?.aborted) throw new Error('AI_ABORTED');
   if (cfg.kind === 'google') {
-    const text = data?.candidates?.[0]?.content?.parts?.map((p: any) => p.text).join('') ?? '';
-    return text;
+    return data?.candidates?.[0]?.content?.parts?.map((p: any) => p.text).join('') ?? '';
   }
   return data?.choices?.[0]?.message?.content ?? '';
 }
@@ -208,48 +227,69 @@ export async function chatOnce(messages: ChatMessage[], options: { retry?: boole
 export let lastFinishReason: string | null = null;
 
 // 流式调用：逐块输出文本
-export async function* chatStream(messages: ChatMessage[]): AsyncGenerator<string> {
+export interface ChatStreamOptions {
+  signal?: AbortSignal;
+  onFinishReason?: (reason: string) => void;
+}
+
+// Stream chunks with request-local finish-reason reporting and upstream cancellation.
+export async function* chatStream(messages: ChatMessage[], options: ChatStreamOptions = {}): AsyncGenerator<string> {
   const cfg = activeProvider();
   if (!cfg) throw new Error('AI_UNCONFIGURED');
   const res = await withRetry(async () => {
-    const r0 = cfg.kind === 'google' ? await callGoogle(cfg, messages, true) : await callOpenAI(cfg, messages, true);
+    if (options.signal?.aborted) throw new Error('AI_ABORTED');
+    const limits = { signal: options.signal };
+    const r0 = cfg.kind === 'google' ? await callGoogle(cfg, messages, true, limits) : await callOpenAI(cfg, messages, true, limits);
     if (!r0.ok) {
-      const body = await r0.text().catch(() => '');
-      console.error('[llm] stream HTTP ' + r0.status + ' 响应体:', body.slice(0, 500));
+      await r0.body?.cancel().catch(() => {});
       throw new Error('AI_HTTP_' + r0.status);
     }
     return r0;
-  }, 'chatStream');
+  }, 'chatStream', options.signal);
   lastFinishReason = null;
   const reader = res.body?.getReader();
   if (!reader) return;
   const decoder = new TextDecoder();
   let buffer = '';
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    buffer += decoder.decode(value, { stream: true });
-    // 按行解析 SSE
-    const lines = buffer.split('\n');
-    buffer = lines.pop() || '';
-    for (const line of lines) {
-      const t = line.trim();
-      if (t.startsWith('data:')) {
+  try {
+    while (true) {
+      if (options.signal?.aborted) throw new Error('AI_ABORTED');
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split('\n');
+      buffer = lines.pop() || '';
+      for (const line of lines) {
+        const t = line.trim();
+        if (!t.startsWith('data:')) continue;
         const payload = t.slice(5).trim();
         if (payload === '[DONE]') continue;
         try {
-          const json = JSON.parse(payload);
+          const data = JSON.parse(payload);
           if (cfg.kind === 'google') {
-            const text = json?.candidates?.[0]?.content?.parts?.map((p: any) => p.text).join('') ?? '';
+            const candidate = data?.candidates?.[0];
+            const reason = candidate?.finishReason;
+            if (typeof reason === 'string') {
+              lastFinishReason = reason;
+              options.onFinishReason?.(reason);
+            }
+            const text = candidate?.content?.parts?.map((p: any) => p.text).join('') ?? '';
             if (text) yield text;
           } else {
-            const choice = json?.choices?.[0];
-            if (choice?.finish_reason) lastFinishReason = choice.finish_reason;
+            const choice = data?.choices?.[0];
+            const reason = choice?.finish_reason;
+            if (typeof reason === 'string') {
+              lastFinishReason = reason;
+              options.onFinishReason?.(reason);
+            }
             const delta = choice?.delta?.content ?? '';
             if (delta) yield delta;
           }
-        } catch { /* 忽略非 JSON 行 */ }
+        } catch { /* ignore non-JSON provider frames */ }
       }
     }
+  } finally {
+    if (options.signal?.aborted) await reader.cancel().catch(() => {});
+    reader.releaseLock();
   }
 }

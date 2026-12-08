@@ -1,6 +1,6 @@
 // 六亲表述校验与修正：报告生成后检测六亲宫位表述是否与盘面事实矛盾，矛盾则定向重写
 // 背景：实测模型在长报告中对「父母宫主星」等事实屡屡编造（写无主星/错误地支），提示词约束不可靠，需工程兜底
-import type { AIReportNormalized } from '../routes/ai.js';
+import type { AIReportNormalized } from './aiReport.js';
 import { chatOnce, type ChatMessage } from './llmProvider.js';
 
 const DIZHI = ['寅', '卯', '辰', '巳', '午', '未', '申', '酉', '戌', '亥', '子', '丑']; // 引擎宫位索引：0=寅
@@ -106,7 +106,7 @@ function factsText(artId: string, resultRaw: unknown): string {
 }
 
 /** 定向重写 family 区块：仅当校验发现矛盾时调用（一次短调用，只输出修正后的 family JSON） */
-export async function fixFamilyRelatives(artId: string, resultRaw: unknown, report: AIReportNormalized, errors: string[]): Promise<unknown | null> {
+export async function fixFamilyRelatives(artId: string, resultRaw: unknown, report: AIReportNormalized, errors: string[], options: { signal?: AbortSignal } = {}): Promise<unknown | null> {
   try {
     const facts = factsText(artId, resultRaw);
     if (!facts) return null;
@@ -127,12 +127,13 @@ export async function fixFamilyRelatives(artId: string, resultRaw: unknown, repo
       },
       { role: 'user', content: '原 family 区块：\n' + oldFamily + '\n\n请输出修正后的 family JSON。' },
     ];
-    const text = await chatOnce(messages);
+    const text = await chatOnce(messages, { signal: options.signal });
     const cleaned = text.trim().replace(/^```json\s*/i, '').replace(/```\s*$/, '');
     const obj = JSON.parse(cleaned);
     if (obj && typeof obj === 'object' && !Array.isArray(obj)) return obj;
     return null;
   } catch (e: any) {
+    if (options.signal?.aborted) throw new Error('AI_ABORTED');
     console.warn('[relatives-fix] 修正失败:', e.message);
     return null;
   }
