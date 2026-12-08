@@ -73,7 +73,7 @@ export default function ModulePage() {
       return;
     }
     divine(async () => {
-      const r = await apiDivine(user.username, art?.id || '', inputs, profile || user.profile, q.trim() || undefined, profileId || 'main');
+      const r = await apiDivine(user.username, art?.id || '', inputs, profile || (user.profileSaved === false ? undefined : user.profile), q.trim() || undefined, profileId || 'main');
       return { resultRaw: r.resultRaw, divineId: r.divineId };
     });
   };
@@ -179,6 +179,12 @@ export default function ModulePage() {
     );
   }
 
+  if (isProfileArt && currentUser()?.profileSaved === false) {
+    return <div className="wrap page-compact"><section className="altar-panel">
+      <h2>请先完成主档案</h2><p>出生资料尚未确认，暂不开启命盘。请返回入馆页保存有效资料。</p>
+      <Link className="btn-seal" to="/auth">前往主档案</Link>
+    </section></div>;
+  }
   const pair = artPairOf(art.id);
   const meta = PANEL_META[art.id];
   const PairPanel = pair?.Panel;

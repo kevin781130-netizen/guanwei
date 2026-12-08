@@ -26,6 +26,8 @@ export interface User {
   createdAt: number;
   profile: UserProfile;      // 主档案（唯一，默认账号档案）
   samples: NamedProfile[];   // 示例档案（命名保存）
+  /** False only when the server has not yet confirmed a complete primary profile. */
+  profileSaved?: boolean;
 }
 
 const USERS_KEY = 'guanwei_users';
@@ -108,6 +110,113 @@ export const DEFAULT_PROFILE: UserProfile = {
 
 export interface AuthResult { ok: boolean; message: string; user?: User }
 
+function hasPrimaryProfile(value: unknown): value is UserProfile {
+  if (!value || typeof value !== 'object') return false;
+  const p = value as Partial<UserProfile>;
+  if (typeof p.birthDate !== 'string' || !/^\d{4}-\d{1,2}-\d{1,2}$/.test(p.birthDate)) return false;
+  const [y,m,d] = p.birthDate.split('-').map(Number);
+  const date = new Date(Date.UTC(y,m-1,d));
+  return y >= 1900 && y <= 2100 && date.getUTCFullYear() === y && date.getUTCMonth() === m-1 && date.getUTCDate() === d
+    && (p.gender === '男' || p.gender === '女')
+    && (p.birthTimeUnknown === true || (typeof p.birthTime === 'string' && /^(?:[01]?\d|2[0-3]):[0-5]\d$/.test(p.birthTime))
+      || (Number.isInteger(p.birthHourIndex) && p.birthHourIndex! >= 0 && p.birthHourIndex! <= 11));
+}
+
+function formProfile(value: unknown): UserProfile {
+  const p = value && typeof value === 'object' && !Array.isArray(value) ? value as Partial<UserProfile> : {};
+  return migrateProfile({ ...DEFAULT_PROFILE, ...p, location: p.location ?? null,
+    birthTime: typeof p.birthTime === 'string' ? p.birthTime : '' } as UserProfile);
+}
+
+// Use AbortController rather than AbortSignal.any/timeout for older Safari compatibility.
+async function authRequestJson(url: string, init: RequestInit, external?: AbortSignal) {
+  const controller = new AbortController();
+  const abort = () => controller.abort();
+  if (external?.aborted) abort();
+  external?.addEventListener('abort', abort, { once: true });
+  const timer = setTimeout(abort, 15000);
+  try {
+    const res = await fetch(url, { ...init, signal: controller.signal });
+    const data = await res.json().catch(() => null);
+    if (controller.signal.aborted) throw new Error('AUTH_ABORTED');
+    return { res, data };
+  } finally {
+    clearTimeout(timer);
+    external?.removeEventListener('abort', abort);
+  }
+}
+
+function authMessage(data: any, fallback: string): string {
+  return typeof data?.message === 'string' ? data.message : typeof data?.error === 'string' ? data.error : fallback;
+}
+
+/** Real application login/register. The server, not the local demo password hash, is authoritative. */
+export async function authenticateOnline(mode: 'register' | 'login', username: string, password: string, signal?: AbortSignal): Promise<AuthResult> {
+  const name = username.trim();
+  if (name.length < 2 || name.length > 24) return { ok: false, message: '名号须为二至二十四字' };
+  if (mode === 'register' && password.length < 8) return { ok: false, message: '密语至少八位' };
+  if (!password) return { ok: false, message: '请输入密语' };
+  const before = localStorage.getItem(SESSION_KEY);
+  try {
+    const claimToken = mode === 'register' ? claimTokenOf(name) : '';
+    const { res, data } = await authRequestJson(API + '/' + mode, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: name, password, ...(claimToken ? { claimToken } : {}) }),
+    }, signal);
+    if (!res.ok) return { ok: false, message: authMessage(data, '入馆失败，请检查账号或服务状态') };
+    if (data?.ok !== true || typeof data.token !== 'string' || !data.token || data.user?.username !== name)
+      return { ok: false, message: '服务端未返回有效登录凭据，请重试' };
+    if (signal?.aborted || localStorage.getItem(SESSION_KEY) !== before) return { ok: false, message: '会话已变更，请重新登录' };
+    const users = loadUsers();
+    const old = users.find(x => x.username === name);
+    // Retain local-only edits before refreshing from the authoritative server.
+    if (old && (old.passHash || (old.profileSaved !== false && JSON.stringify(old.profile) !== JSON.stringify(data.user.profile))
+      || (old.samples.length > 0 && JSON.stringify(old.samples) !== JSON.stringify(data.user.samples)))) {
+      const backupKey = 'guanwei_legacy_profile_' + encodeURIComponent(name) + ':' + Date.now();
+      localStorage.setItem(backupKey, JSON.stringify({ profile: old.profile, samples: old.samples }));
+    }
+    const rawProfile = data.user.profile;
+    const user: User = { username: name, passHash: '', createdAt: old?.createdAt ?? Date.now(),
+      profile: formProfile(rawProfile), profileSaved: hasPrimaryProfile(rawProfile),
+      samples: (Array.isArray(data.user.samples) ? data.user.samples : []).filter((x: any) =>
+        x && typeof x.id === 'string' && typeof x.name === 'string' && hasPrimaryProfile(x.profile))
+        .map((x: any) => ({ id: x.id, name: x.name, profile: formProfile(x.profile) })) };
+    saveUsers([...users.filter(x => x.username !== name), user]);
+    setSession(name, data.token);
+    if (mode === 'register' && claimToken) clearClaimToken(name);
+    return { ok: true, message: '入馆成功', user };
+  } catch {
+    return { ok: false, message: '无法连接入馆服务，请确认后端运行后重试' };
+  }
+}
+
+/** Commit the primary profile only after the authenticated server accepts it. */
+export async function savePrimaryProfileOnline(profile: UserProfile): Promise<AuthResult> {
+  const user = currentUser();
+  const token = sessionToken();
+  if (!user || !token) return { ok: false, message: '请先重新登录，取得服务端凭据' };
+  if (!hasPrimaryProfile(profile)) return { ok: false, message: '请填写有效的出生日期、时刻及性别' };
+  const before = localStorage.getItem(SESSION_KEY);
+  try {
+    const { res, data } = await authRequestJson(API + '/' + encodeURIComponent(user.username) + '/profile', {
+      method: 'PUT', headers: { 'Content-Type': 'application/json', 'X-Guanwei-Token': token },
+      body: JSON.stringify({ profile }),
+    });
+    if (!res.ok) return { ok: false, message: authMessage(data, '档案保存失败，请重试') };
+    if (data?.ok !== true || !hasPrimaryProfile(data.profile)) return { ok: false, message: '服务端未确认完整档案，请重试' };
+    if (localStorage.getItem(SESSION_KEY) !== before) return { ok: false, message: '会话已变更，请重新登录' };
+    const users = loadUsers();
+    const index = users.findIndex(x => x.username === user.username);
+    if (index < 0) return { ok: false, message: '会话已变更，请重新登录' };
+    const saved = { ...users[index], profile: formProfile(data.profile), profileSaved: true };
+    users[index] = saved;
+    saveUsers(users);
+    return { ok: true, message: '主档案已存', user: saved };
+  } catch {
+    return { ok: false, message: '档案保存失败，请确认后端运行后重试' };
+  }
+}
+
 export function register(username: string, password: string, profile: UserProfile = DEFAULT_PROFILE): AuthResult {
   const name = username.trim();
   if (name.length < 2) return { ok: false, message: '名号至少二字' };
@@ -136,6 +245,7 @@ export function login(username: string, password: string): AuthResult {
 // 向后端登录/注册换取云同步 token（失败静默——离线纯本地场景不受影响）
 // 前端注册/登录是本地体系；后端用户库（SQLite users 表）无此用户时自动注册（同密码）以获取 token
 async function fetchServerToken(username: string, password: string): Promise<void> {
+  const before = localStorage.getItem(SESSION_KEY);
   try {
     let res = await fetch(API + '/login', {
       method: 'POST',
@@ -155,8 +265,9 @@ async function fetchServerToken(username: string, password: string): Promise<voi
       clearClaimToken(username);   // 一次性凭据，成功升级后即弃
     }
     const data = await res.json();
-    if (data.token) {
-      const sess = JSON.parse(localStorage.getItem(SESSION_KEY) || '{}');
+    if (data.token && before && localStorage.getItem(SESSION_KEY) === before) {
+      const sess = JSON.parse(before);
+      if (sess.username !== username) return;
       sess.token = data.token;
       localStorage.setItem(SESSION_KEY, JSON.stringify(sess));
     }
@@ -279,7 +390,7 @@ export function recordsKey(): string {
 // 旧档案迁移：无 birthTime 时由时辰序推算（取时辰中点）
 function migrateProfile(p: UserProfile): UserProfile {
   if (!p) return DEFAULT_PROFILE;
-  if (p.birthTime) return p;
+  if (p.birthTimeUnknown === true || p.birthTime) return { ...p, location: p.location ?? null };
   const hour = ((p.birthHourIndex ?? 4) * 2) % 24;
-  return { ...p, birthTime: String(hour).padStart(2, '0') + ':00' };
+  return { ...p, location: p.location ?? null, birthTime: String(hour).padStart(2, '0') + ':00' };
 }
