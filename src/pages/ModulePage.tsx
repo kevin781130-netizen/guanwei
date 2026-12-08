@@ -191,6 +191,10 @@ export default function ModulePage() {
   const meta = PANEL_META[art.id];
   const PairPanel = pair?.Panel;
   const PairResult = pair?.Result;
+  // 路由切换首帧（useEffect 尚未重置）屏蔽上一术的残留结果，防止旧 result 传入新术 Result 触发 TypeError
+  const artSwitched = prevArtRef.current !== artId;
+  const viewStatus = artSwitched ? 'idle' : status;
+  const viewResult = artSwitched ? null : result;
 
   return (
     <>
@@ -230,18 +234,18 @@ export default function ModulePage() {
                 {fit.suggestion && <p className="fit-suggest">✦ {fit.suggestion}</p>}
               </div>
             )}
-            {status === 'idle' && <ResultPlaceholder glyph={art.glyph} text={pair?.placeholder ?? '静候卦象 · 观微知著'} />}
-            {status === 'casting' && (
+            {viewStatus === 'idle' && <ResultPlaceholder glyph={art.glyph} text={pair?.placeholder ?? '静候卦象 · 观微知著'} />}
+            {viewStatus === 'casting' && (
               <div className="result-placeholder">
                 <div className="casting-ring"><div className="casting-glyph" style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', fontFamily: 'var(--font-zm)', fontSize: '1.6rem', color: 'var(--celadon-deep)' }}>{art.glyph}</div></div>
                 <p>凝神静气 · 卦象将成</p>
               </div>
             )}
-            {status === 'done' && result ? (PairResult ? <PairResult data={result} /> : null) : null}
-            {status === 'error' && (
+            {viewStatus === 'done' && viewResult ? (PairResult ? <PairResult data={viewResult} /> : null) : null}
+            {viewStatus === 'error' && (
               <ResultPlaceholder glyph="滞" text={divineError || '推演未应机 · 请稍后再试'} />
             )}
-            {status === 'done' && result ? (
+            {viewStatus === 'done' && viewResult ? (
               <div className="result-card mt-3">
                 <h3>AI 深度解读</h3>
                 {ai.status === 'idle' && (

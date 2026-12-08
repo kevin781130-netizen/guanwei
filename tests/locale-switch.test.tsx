@@ -82,4 +82,11 @@ describe('Guanwei presentation locale', () => {
     fireEvent.change(screen.getByPlaceholderText('輸入以搜…'), { target: { value: '廣東' } });
     expect(screen.getByRole('button', { name: '廣東省' })).toBeTruthy();
   });
+
+  it('preserves Taiwanese metaphysics terminology without OpenCC false conversions', () => {
+    expect(translateText('一念启占 · 起占 · 占问 · 主占 · 占时', 'zh-TW')).toBe('一念啟占 · 起占 · 占問 · 主占 · 占時');
+    expect(translateText('梅开万象，心动即占；同问不三占', 'zh-TW')).toBe('梅開萬象，心動即占；同問不三占');
+    expect(translateText('年干 月干 日干 时干 藏干 暗干', 'zh-TW')).toBe('年干 月干 日干 時干 藏干 暗干');
+    expect(translateText('地支丑 丑宫 子丑', 'zh-TW')).toBe('地支丑 丑宮 子丑');
+  });
 });

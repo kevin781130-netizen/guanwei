@@ -1,3 +1,4 @@
+import { fileURLToPath, URL } from 'node:url'
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import tsconfigPaths from "vite-tsconfig-paths";
@@ -7,6 +8,12 @@ import tsconfigPaths from "vite-tsconfig-paths";
 const API_TARGET = `http://localhost:${process.env.API_PORT || process.env.PORT || 3018}`;
 
 export default defineConfig({
+  resolve: {
+    alias: {
+      '@': fileURLToPath(new URL('./src', import.meta.url)),
+      '@core': fileURLToPath(new URL('./shared/core', import.meta.url)),
+    },
+  },
   test: {
     environment: 'jsdom',
   },
