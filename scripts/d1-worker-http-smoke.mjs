@@ -108,29 +108,27 @@ if (process.env.GUANWEI_SMOKE_RESUME === '1') {
     return 'two isolated guest identities';
   });
 
-  await check('all nine chart engines through real Worker + local D1', async () => {
-    assert.ok(guestToken, 'guest session unavailable');
-    const charts = [
-      ['bazi', { y: 1993, m: 1, d: 23, hourIndex: 1, gender: '男' }],
-      ['ziwei', { ganzhi: '壬申', month: 1, day: 1, hour: 1, time: '02:00', gender: '男', location: null, birthYear: 1993, solarDate: [1993, 1, 23] }],
-      ['astrology', { y: 1993, m: 1, d: 23, hour: 2, min: 0, lng: 116.4, lat: 39.9 }],
-      ['qimen', { datetime: '2026-08-29T12:00:00' }],
-      ['meihua', { mode: 'number', n1: 3, n2: 5, n3: 7 }],
-      ['liuyao', {}],
-      ['liuren', { datetime: '2026-08-29T12:00:00' }],
-      ['xiaoliuren', { mode: 'time', m: 8, d: 29, h: 6 }],
-      ['tarot', { n: 3 }],
-    ];
-    const passed = [];
-    for (const [artId, inputs] of charts) {
+  const charts = [
+    ['bazi', { y: 1993, m: 1, d: 23, hourIndex: 1, gender: '男' }],
+    ['ziwei', { ganzhi: '壬申', month: 1, day: 1, hour: 1, time: '02:00', gender: '男', location: null, birthYear: 1993, solarDate: [1993, 1, 23] }],
+    ['astrology', { y: 1993, m: 1, d: 23, hour: 2, min: 0, lng: 116.4, lat: 39.9 }],
+    ['qimen', { datetime: '2026-08-29T12:00:00' }],
+    ['meihua', { mode: 'number', n1: 3, n2: 5, n3: 7 }],
+    ['liuyao', {}],
+    ['liuren', { datetime: '2026-08-29T12:00:00' }],
+    ['xiaoliuren', { mode: 'time', m: 8, d: 29, h: 6 }],
+    ['tarot', { n: 3 }],
+  ];
+  for (const [artId, inputs] of charts) {
+    await check('chart engine: ' + artId, async () => {
+      assert.ok(guestToken, 'guest session unavailable');
       const r = await request('/api/divine', 'POST', { artId, inputs, question: 'D1 local runtime acceptance fixture' }, guestToken);
       status(r, 200, artId);
       assert.ok(r.data?.divineId, artId + ': missing persisted divination id');
       assert.ok(r.data?.resultRaw !== undefined, artId + ': missing chart result');
-      passed.push(artId);
-    }
-    return passed;
-  });
+      return { divineId: r.data.divineId };
+    });
+  }
 
   await check('Oracle plan-only API', async () => {
     assert.ok(guestToken, 'guest session unavailable');
