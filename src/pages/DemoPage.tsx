@@ -203,7 +203,7 @@ export default function DemoPage() {
               )}
             </div>
             {inputError && <p role="alert" className="tiny" style={{ color: 'var(--danger, #a33)', marginTop: '-.8rem', marginBottom: 'var(--sp-3)' }}>{inputError}</p>}
-            <button className="btn-seal" style={{ fontSize: '1rem', padding: '.7rem 2.2rem' }} onClick={start}>开 始 体 驗</button>
+            <button className="btn-seal" style={{ fontSize: '1rem', padding: '.7rem 2.2rem' }} onClick={start}>開 始 體 驗</button>
           </div>
         )}
 
