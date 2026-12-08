@@ -76,7 +76,7 @@ describe('Worker HTTP contract on D1 binding double',()=>{
     expect(response.status).toBe(200);
     expect(result.token).toBeTruthy();
     const stored=db.prepare('SELECT pass_hash,token FROM users WHERE username=?').get('legacy-member') as any;
-    expect(stored.pass_hash).toMatch(/^scrypt\$/);
+    expect(stored.pass_hash).toMatch(/^pbkdf2-sha256\$600000\$/);
     expect(stored.token).toBe(result.token);
     expect((await call('/api/users/legacy-member/profile','GET',undefined,oldToken)).status).toBe(401);
     expect((await call('/api/users/legacy-member/profile','GET',undefined,result.token)).status).toBe(200);

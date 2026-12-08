@@ -2,7 +2,7 @@
 import { Router } from 'express';
 import crypto from 'crypto';
 import {
-  getUser, getUserByToken, createUserIfAbsent, upgradePlaceholder, rotateToken, setPassHash,
+  getUser, getUserByToken, createUserIfAbsent, upgradePlaceholder, rotateToken, rotateTokenWithPassHashCas,
   mergeProfile, addSample, removeSample, setRecords,
   newToken, tokenMatches, type UserRow,
 } from '../services/usersStore.js';
@@ -11,12 +11,7 @@ import {
   isDevAuthBypassEnabled, isDemoGuestEnabled, isDemoGuestUsername,
   isLoopbackOrigin, isTrustedOrigin,
 } from '../services/auth.js';
-
-function scryptAsync(pw: string, salt: Buffer, keylen: number): Promise<Buffer> {
-  return new Promise((resolve, reject) => {
-    crypto.scrypt(pw, salt, keylen, (err, key) => err ? reject(err) : resolve(key));
-  });
-}
+import { hashPassword, verifyPassword, MIN_PASSWORD_LENGTH, MAX_PASSWORD_LENGTH } from '../services/passwordEngine.js';
 
 // ─── 输入校验（2026-09 安全修复）───
 // profile/records 原样入库会被后续注入 AI prompt 并落盘；此处白名单化 + 拒绝原型污染键
@@ -64,34 +59,9 @@ function sanitizeRecords(input: any): Record<string, unknown>[] | null {
   return input;
 }
 
-// 密码哈希：scrypt（带随机盐，防彩虹表/暴力破解）。
-// 格式：scrypt$<saltHex>$<hashHex>；登录时对存量旧哈希（djb2 前缀 'h'）做兼容校验，命中即升级为 scrypt。
-const SCRYPT_N = 16384, SCRYPT_R = 8, SCRYPT_P = 1, SCRYPT_KEYLEN = 64;
-
-async function hashPassword(pw: string): Promise<string> {
-  const salt = crypto.randomBytes(16);
-  const key = await scryptAsync(pw, salt, SCRYPT_KEYLEN);
-  return 'scrypt$' + salt.toString('hex') + '$' + key.toString('hex');
-}
-
+// 密码哈希：跨 Runtime Web Crypto PBKDF2-HMAC-SHA256（600,000 iterations，独立随机盐）；
+// 登录时对存量旧哈希（scrypt / djb2）做兼容校验，命中即以 CAS 原子升级为 PBKDF2。
 const TOKEN_TTL = 30 * 24 * 3600 * 1000;  // 30 天
-
-async function verifyPassword(pw: string, stored: string): Promise<boolean> {
-  if (!stored) return false;
-  if (stored.startsWith('scrypt$')) {
-    const parts = stored.split('$');
-    if (parts.length !== 3) return false;
-    const salt = Buffer.from(parts[1], 'hex');
-    const expected = Buffer.from(parts[2], 'hex');
-    const key = await scryptAsync(pw, salt, expected.length);
-    return key.length === expected.length && crypto.timingSafeEqual(key, expected);
-  }
-  // 旧格式（djb2 变体）：仅做兼容校验，命中后由调用方升级
-  let h = 5381;
-  const s = 'guanwei::' + pw;
-  for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) >>> 0;
-  return 'h' + h.toString(16) === stored;
-}
 
 /** 登录响应体里的用户视图（不含 token/密语） */
 function publicUser(user: UserRow) {
@@ -229,7 +199,8 @@ router.post('/register', async (req, res) => {
   if (isDemoGuestUsername(name)) return res.status(403).json({ error: 'DEMO_GUEST_RESERVED', message: '此名号前缀为公开测试访客保留' });
   if (name.length < 2) return res.status(400).json({ error: '名号至少二字' });
   if (name.length > 24) return res.status(400).json({ error: '名号至多二十四字' });
-  if (!password || String(password).length < 8) return res.status(400).json({ error: '密语至少八位' });
+  if (!password || String(password).length < MIN_PASSWORD_LENGTH) return res.status(400).json({ error: '密语至少八位' });
+  if (String(password).length > MAX_PASSWORD_LENGTH) return res.status(400).json({ error: '密语过长' });
   const cleanProfile = sanitizeProfile(profile) || undefined;
 
   const existing = getUser(name);
@@ -267,19 +238,21 @@ router.post('/login', async (req, res) => {
   const name = String(username || '').trim();
   if (name === DEV_GUEST_USERNAME) return res.status(403).json({ error: 'DEV_GUEST_RESERVED', message: '此名号为开发访客保留名号' });
   if (isDemoGuestUsername(name)) return res.status(403).json({ error: 'DEMO_GUEST_RESERVED', message: '公开测试访客请由测试入口进入，无法作为正式会员登录' });
+  const pw = String(password || '');
+  if (pw.length > MAX_PASSWORD_LENGTH) return res.status(401).json({ error: '名号或密语未合' });
   const user = getUser(name);
-  // 名号不存在也走一次等价 scrypt，避免时序差异泄露账号是否存在（P2-2）
-  const ok = await verifyPassword(String(password || ''), user ? user.passHash : 'scrypt$' + '0'.repeat(32) + '$' + '0'.repeat(128));
-  if (!user || !ok) return res.status(401).json({ error: '名号或密语未合' });
-  // 旧格式哈希命中后升级（哈希在事务外算，避免事务内 await）
-  const upgraded = user.passHash && !user.passHash.startsWith('scrypt$') ? await hashPassword(String(password)) : null;
-  if (upgraded) console.log(`[users] 密码哈希已升级为 scrypt: ${name}`);
-  // 登录成功 → 轮换 token（旧 token 即失效）
+  // 名号不存在也走一次等价 PBKDF2，避免时序差异泄露账号是否存在（P2-2）
+  const verification = await verifyPassword(pw, user ? user.passHash : '');
+  if (!user || !verification.ok) return res.status(401).json({ error: '名号或密语未合' });
+  // 旧格式哈希（djb2 / scrypt）命中后升级（哈希在事务外算，并以 CAS 原子落盘防并发覆盖）
+  const upgraded = verification.needsUpgrade ? await hashPassword(pw) : undefined;
   const token = newToken();
   const expires = Date.now() + TOKEN_TTL;
+  if (!rotateTokenWithPassHashCas(name, user.passHash, token, expires, upgraded)) {
+    return res.status(409).json({ error: 'LOGIN_CONFLICT', message: '账号凭据状态已变更，请重试登录' });
+  }
+  if (upgraded) console.log(`[users] 密码哈希已升级为 PBKDF2: ${name}`);
   const fresh = getUser(name);
-  if (upgraded) setPassHash(name, upgraded);
-  rotateToken(name, token, expires);
   res.json({ ok: true, token, user: publicUser(fresh || user) });
 });
 

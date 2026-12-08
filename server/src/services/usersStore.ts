@@ -140,6 +140,22 @@ export function setPassHash(username: string, passHash: string): void {
   getDb().prepare('UPDATE users SET pass_hash = ? WHERE username = ?').run(passHash, username);
 }
 
+/** 原子轮换 token 并可选执行 CAS 保护的密语哈希升级（防并发旧哈希覆盖新哈希） */
+export function rotateTokenWithPassHashCas(
+  username: string,
+  expectedPassHash: string,
+  token: string,
+  tokenExpires: number,
+  upgradedPassHash?: string,
+): boolean {
+  ensureInit();
+  if (!expectedPassHash || !token || upgradedPassHash === '') return false;
+  const res = getDb().prepare(
+    'UPDATE users SET token = ?, token_expires = ?, pass_hash = ? WHERE username = ? AND pass_hash = ?',
+  ).run(token, tokenExpires, upgradedPassHash ?? expectedPassHash, username, expectedPassHash);
+  return Number(res.changes || 0) === 1;
+}
+
 function setProfileJson(username: string, profile: Record<string, unknown>): void {
   getDb().prepare('UPDATE users SET profile_json = ? WHERE username = ?').run(JSON.stringify(profile), username);
 }

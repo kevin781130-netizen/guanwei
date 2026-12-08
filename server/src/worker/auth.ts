@@ -1,5 +1,6 @@
-import { randomBytes, scrypt, timingSafeEqual } from 'node:crypto';
+import { randomBytes, timingSafeEqual } from 'node:crypto';
 import type { UserRepository, UserRow } from '../services/persistence/userRepository.js';
+import { hashPassword, verifyPassword, MIN_PASSWORD_LENGTH, MAX_PASSWORD_LENGTH } from '../services/passwordEngine.js';
 import { sanitizeProfile, sanitizeRecords, defaultGuestProfile } from './input.js';
 import { json, fail, type WorkerEnv } from './http.js';
 
@@ -11,25 +12,6 @@ const guest=(n:string)=>n.startsWith('demo_guest_');
 const guestEnabled=(env:WorkerEnv)=>env.GUANWEI_DEMO_GUEST==='true';
 const validToken=(s:unknown):s is string=>typeof s==='string'&&/^[a-f0-9]{64}$/.test(s);
 function equal(a:string,b:string){const x=Buffer.from(a),y=Buffer.from(b);return x.length===y.length&&timingSafeEqual(x,y);}
-function derive(pw:string,salt:Buffer):Promise<Buffer>{return new Promise((resolve,reject)=>scrypt(pw,salt,64,(err,key)=>err?reject(err):resolve(key)));}
-async function hash(pw:string){const salt=randomBytes(16);return 'scrypt$'+salt.toString('hex')+'$'+(await derive(pw,salt)).toString('hex');}
-function legacyPasswordHash(pw:string):string {
-  let h=5381;
-  const value='guanwei::'+pw;
-  for(let i=0;i<value.length;i++)h=((h<<5)+h+value.charCodeAt(i))>>>0;
-  return 'h'+h.toString(16);
-}
-async function verify(pw:string,stored:string):Promise<{ok:boolean;needsUpgrade:boolean}> {
-  if(stored.startsWith('scrypt$')||!stored){
-    const parts=/^scrypt\$([a-f0-9]{32})\$([a-f0-9]{128})$/.exec(stored);
-    const key=await derive(pw,Buffer.from(parts?.[1]??'0'.repeat(32),'hex'));
-    return {ok:!!parts&&timingSafeEqual(key,Buffer.from(parts[2],'hex')),needsUpgrade:false};
-  }
-  // Match the local Node server's legacy djb2 verifier. A successful login is
-  // immediately upgraded to scrypt in the same compare-and-swap token rotation.
-  const ok=/^h[0-9a-f]{1,8}$/.test(stored)&&legacyPasswordHash(pw)===stored;
-  return {ok,needsUpgrade:ok};
-}
 const publicUser=(u:UserRow)=>({username:u.username,profile:u.profile,samples:u.samples});
 export async function authenticate(request:Request,env:WorkerEnv,users:UserRepository):Promise<UserRow|null>{
   const token=request.headers.get('X-Guanwei-Token');
@@ -61,7 +43,7 @@ export async function userRoute(request:Request,env:WorkerEnv,users:UserReposito
       const name=typeof body.username==='string'?body.username.trim():'';
       const pw=typeof body.password==='string'?body.password:'';
       if(reserved(name))return fail(403,'RESERVED_USERNAME');
-      if(name.length<2||name.length>24||pw.length<8||pw.length>256)return fail(400,'BAD_CREDENTIALS');
+      if(name.length<2||name.length>24||pw.length<MIN_PASSWORD_LENGTH||pw.length>MAX_PASSWORD_LENGTH)return fail(400,'BAD_CREDENTIALS');
       const existing=await users.getUser(name);
       const token=newToken(), expires=Date.now()+MEMBER_TTL;
       if(path[0]==='register'){
@@ -69,17 +51,17 @@ export async function userRoute(request:Request,env:WorkerEnv,users:UserReposito
         if(existing){
           if(existing.passHash)return fail(400,'USERNAME_TAKEN');
           if(!validToken(body.claimToken)||!existing.token||!equal(existing.token,body.claimToken)||!existing.tokenExpires||existing.tokenExpires<=Date.now())return fail(409,'ACCOUNT_CLAIMED');
-          if(!await users.upgradePlaceholder(name,body.claimToken,await hash(pw),token,expires,profile))return fail(409,'ACCOUNT_CLAIMED');
+          if(!await users.upgradePlaceholder(name,body.claimToken,await hashPassword(pw),token,expires,profile))return fail(409,'ACCOUNT_CLAIMED');
           const u=await users.getUser(name);
           return u?json({ok:true,upgraded:true,token,user:publicUser(u)}):fail(503,'ACCOUNT_NOT_VISIBLE');
         }
-        if(!await users.createUserIfAbsent({username:name,passHash:await hash(pw),profile,token,tokenExpires:expires}))return fail(409,'USERNAME_TAKEN');
+        if(!await users.createUserIfAbsent({username:name,passHash:await hashPassword(pw),profile,token,tokenExpires:expires}))return fail(409,'USERNAME_TAKEN');
         return json({ok:true,token,user:{username:name,profile:profile??{},samples:[]}});
       }
-      const verification=await verify(pw,existing?.passHash??'');
+      const verification=await verifyPassword(pw,existing?.passHash??'');
       if(!existing||!verification.ok)return fail(401,'BAD_CREDENTIALS');
-      // Hash outside D1's write batch, then atomically rotate token + password hash.
-      const upgradedPassHash=verification.needsUpgrade?await hash(pw):undefined;
+      // Hash outside D1's write batch, then atomically rotate token + CAS-guarded password hash upgrade.
+      const upgradedPassHash=verification.needsUpgrade?await hashPassword(pw):undefined;
       if(!await users.rotateToken(name,{passHash:existing.passHash,token:existing.token??null},token,expires,upgradedPassHash))return fail(409,'LOGIN_CONFLICT');
       return json({ok:true,token,user:publicUser(existing)});
     }
